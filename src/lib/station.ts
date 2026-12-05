@@ -158,23 +158,35 @@ class Station {
     await this.enqueue(() => this.fill());
   }
 
-  async liveCue(): Promise<LiveCue> {
-    const now = Date.now();
-    this.prune(now);
-    const current = this.current(now);
+  // What belongs on the air at timeline moment `at`. The broadcast reads ahead of
+  // the wall clock, so it asks about its own position, never about "now".
+  async liveCue(at = Date.now()): Promise<LiveCue> {
+    this.prune(Date.now());
+    const current = this.current(at);
     if (!current) {
-      const until = Math.max(now + 250, this.scheduledUntil() || now + 250);
-      return { kind: "silence", id: null, topic: "silence", title: "", file: null, offsetMs: 0, remainingMs: until - now };
+      const until = Math.max(at + 250, this.scheduledUntil() || at + 250);
+      return {
+        kind: "silence",
+        id: null,
+        topic: "silence",
+        title: "",
+        file: null,
+        offsetMs: 0,
+        remainingMs: until - at,
+        endTime: until,
+      };
     }
     const file = current.audioUrl ? await resolveAudioUrl(current.audioUrl) : null;
+    const endTime = current.startTime + current.durationMs;
     return {
       kind: current.audioUrl && file ? current.kind : "silence",
       id: current.id,
       topic: current.topic,
       title: current.title,
       file,
-      offsetMs: Math.max(0, now - current.startTime),
-      remainingMs: Math.max(0, current.startTime + current.durationMs - now),
+      offsetMs: Math.max(0, at - current.startTime),
+      remainingMs: Math.max(0, endTime - at),
+      endTime,
     };
   }
 
@@ -805,6 +817,8 @@ export type LiveCue = {
   file: string | null;
   offsetMs: number;
   remainingMs: number;
+  // When this segment ends on the station clock.
+  endTime: number;
 };
 
 export async function resolveAudioUrl(audioUrl: string): Promise<string | null> {

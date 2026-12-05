@@ -7,7 +7,8 @@ import { getBroadcast } from "@/lib/broadcast";
 export async function GET(request: NextRequest) {
   await connection();
   const visitorId = deviceFromRequest(request);
-  const streamId = randomUUID();
+  const asked = request.nextUrl.searchParams.get("sid") ?? "";
+  const streamId = /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : randomUUID();
   const body = getBroadcast().subscribe(streamId, visitorId, isCountableListener(request));
   const response = new NextResponse(body, {
     headers: {

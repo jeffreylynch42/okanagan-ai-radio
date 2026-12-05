@@ -84,6 +84,11 @@ export type PublicState = {
   segment: PublicSegment | null;
   // How far into `segment` the station is at serverNow.
   offsetMs: number;
+  // How far the audio in the /stream pipe runs ahead of serverNow, in ms. Null when
+  // nothing is being streamed. A player subtracts what it has buffered to know
+  // which segment is actually audible.
+  streamAheadMs?: number | null;
+  streamStartMs?: number | null;
   // The segments scheduled after it, so players can line up the next one early.
   next: PublicSegment[];
   upNext: { title: string; topic: string; kind: string }[];

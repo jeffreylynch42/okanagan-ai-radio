@@ -8,6 +8,12 @@ const MP3_BYTES_PER_SEC = 16_000;
 const PREROLL_MS = 1_500;
 const RING_MS = 2_000;
 const MAX_AHEAD_MS = 6_000;
+// If the producer falls this far behind the wall clock, skip forward to live instead of drifting.
+const UNDERRUN_MS = 1_500;
+// Silence primed into the encoder plus its own delay: content lands this much after its byte time.
+const PRIME_MS = 145;
+const PCM_BYTES_PER_MS = (SAMPLE_RATE * CHANNELS * 2) / 1000;
+const MP3_BYTES_PER_MS = MP3_BYTES_PER_SEC / 1000;
 const GRACE_MS = 20_000;
 const SLOW_CLIENT_BYTES = 256_000;
 
@@ -57,11 +63,25 @@ class Broadcast {
   private pendingBytes = 0;
   private clients = new Map<string, Client>();
   private running = false;
-  private startedAt = 0;
+  // The station-clock moment of the next PCM sample we will write. It runs a few
+  // seconds ahead of the wall clock; it is how the producer knows where it is, so
+  // the tail of a song is never fed twice.
+  private cursor = 0;
+  // Station-clock moment of the first byte sent to listeners. With sentBytes it
+  // gives the timeline position of the audio that has left the server.
+  private origin = 0;
   private sentBytes = 0;
   private sendTimer: NodeJS.Timeout | null = null;
   private stopTimer: NodeJS.Timeout | null = null;
   private stdinQueue: Promise<void> = Promise.resolve();
+
+  // Station-clock time of the first byte each listener was sent, keyed by the stream id the page chose.
+  // The page adds the audio element's playback position to it to know exactly what is in the speakers.
+  private starts = new Map<string, number>();
+
+  streamStartMs(id: string): number | null {
+    return this.starts.get(id) ?? null;
+  }
 
   subscribe(id: string, visitorId: string, countable = false): ReadableStream<Uint8Array> {
     if (this.stopTimer) {
@@ -73,6 +93,11 @@ class Broadcast {
       start: (controller) => {
         this.clients.set(id, { controller, unlisten });
         const burst = this.ring.burst();
+        this.starts.set(id, Math.round(this.sentPositionMs() - burst.length / MP3_BYTES_PER_MS));
+        if (this.starts.size > 200) {
+          const oldest = this.starts.keys().next().value;
+          if (oldest !== undefined) this.starts.delete(oldest);
+        }
         if (burst.length) {
           try {
             controller.enqueue(new Uint8Array(burst));
@@ -115,11 +140,33 @@ class Broadcast {
   private ensureRunning() {
     if (this.running) return;
     this.running = true;
+    this.resetClock();
     this.startEncoder();
-    this.startedAt = Date.now();
-    this.sentBytes = 0;
     this.startPacer();
     void this.produce();
+  }
+
+  private resetClock() {
+    this.cursor = Date.now();
+    this.origin = this.cursor;
+    this.sentBytes = 0;
+    this.pending = [];
+    this.pendingBytes = 0;
+  }
+
+  // Station-clock time of the audio at the end of what has been sent to listeners.
+  private sentPositionMs() {
+    return this.origin + this.sentBytes / MP3_BYTES_PER_MS - PRIME_MS;
+  }
+
+  // How far the audio in the pipe runs ahead of the wall clock. Null if not streaming.
+  streamAheadMs(): number | null {
+    if (!this.running || this.sentBytes <= 0) return null;
+    return Math.round(this.sentPositionMs() - Date.now());
+  }
+
+  private aheadMs() {
+    return this.cursor - Date.now();
   }
 
   private startPacer() {
@@ -129,9 +176,8 @@ class Broadcast {
 
   private pace() {
     if (!this.running) return;
-    const elapsed = Date.now() - this.startedAt;
-    const budget = Math.floor(((elapsed + PREROLL_MS) * MP3_BYTES_PER_SEC) / 1000);
-    while (this.pending.length && this.sentBytes < budget) {
+    const wall = Date.now();
+    while (this.pending.length && this.origin + this.sentBytes / MP3_BYTES_PER_MS <= wall + PREROLL_MS) {
       const chunk = this.pending.shift()!;
       this.pendingBytes -= chunk.length;
       this.sentBytes += chunk.length;
@@ -153,6 +199,8 @@ class Broadcast {
 
   private startEncoder() {
     this.killEncoder();
+    // A write still waiting on the old encoder's drain would block every later write.
+    this.stdinQueue = Promise.resolve();
     const encoder = spawn(
       ffmpegBin(),
       [
@@ -198,6 +246,8 @@ class Broadcast {
         console.error(`[radio] encoder exited ${code ?? signal}`);
         this.encoder = null;
         if (this.clients.size) {
+          this.killDecoder();
+          this.resetClock();
           this.startEncoder();
         }
       }
@@ -205,6 +255,12 @@ class Broadcast {
     this.encoder = encoder;
     // Prime the MP3 encoder so the first real audio is not eaten by encoder delay.
     this.writePcm(silencePcm(0.12));
+  }
+
+  // Write audio that belongs on the timeline and move the cursor past it.
+  private feedPcm(pcm: Buffer) {
+    this.cursor += pcm.length / PCM_BYTES_PER_MS;
+    this.writePcm(pcm);
   }
 
   private writePcm(pcm: Buffer) {
@@ -228,7 +284,7 @@ class Broadcast {
   }
 
   private async waitForHeadroom() {
-    while (this.running && this.pendingBytes > (MP3_BYTES_PER_SEC * MAX_AHEAD_MS) / 1000) {
+    while (this.running && this.aheadMs() > MAX_AHEAD_MS) {
       await delay(40);
     }
   }
@@ -245,7 +301,15 @@ class Broadcast {
         }
         const station = getStation();
         await station.ensureLive();
-        const cue = await station.liveCue();
+        const wall = Date.now();
+        const behind = wall - this.cursor;
+        if (behind > UNDERRUN_MS) {
+          // Fell behind (slow clip, busy box). Rejoin live rather than play late forever.
+          console.error(`[radio] stream was ${Math.round(behind)}ms behind live, skipping ahead`);
+          this.cursor = wall;
+          this.origin += behind;
+        }
+        const cue = await station.liveCue(this.cursor);
         await this.feedCue(cue);
       }
     } catch (error) {
@@ -254,9 +318,8 @@ class Broadcast {
       if (this.running && this.clients.size > 0) {
         console.error("[radio] restarting broadcast");
         this.killDecoder();
+        this.resetClock();
         this.startEncoder();
-        this.startedAt = Date.now();
-        this.sentBytes = 0;
         void this.produce();
         return;
       }
@@ -266,9 +329,11 @@ class Broadcast {
 
   private async feedCue(cue: LiveCue) {
     if (cue.remainingMs < 80 || cue.kind === "silence" || !cue.file) {
-      const seconds = Math.min(0.4, Math.max(0.12, cue.remainingMs / 1000 || 0.2));
-      this.writePcm(silencePcm(seconds));
-      await delay(Math.min(400, Math.max(80, cue.remainingMs || 200)));
+      // Quiet for as long as the segment still has to run, in short steps so the
+      // cursor lands exactly on the next segment.
+      const seconds = Math.min(0.5, Math.max(0.01, cue.remainingMs / 1000));
+      this.feedPcm(silencePcm(seconds));
+      await delay(10);
       return;
     }
     await this.feedFile(cue.file, cue.offsetMs / 1000, cue.remainingMs / 1000, cue.kind === "talk");
@@ -297,10 +362,20 @@ class Broadcast {
     this.decoder = decoder;
     return new Promise<void>((resolve) => {
       let settled = false;
+      let fedBytes = 0;
       const finish = () => {
         if (settled) return;
         settled = true;
         this.killDecoder();
+        if (this.running) {
+          // Land exactly on the end of the segment. A file that came up short is
+          // padded with quiet, in steps small enough to avoid a tight retry loop.
+          const deficitMs = duration * 1000 - fedBytes / PCM_BYTES_PER_MS;
+          if (deficitMs > 15) {
+            const padMs = Math.min(deficitMs, deficitMs > 1500 ? 1000 : deficitMs);
+            this.feedPcm(silencePcm(padMs / 1000));
+          }
+        }
         resolve();
       };
       decoder.stderr.on("data", (chunk: Buffer) => {
@@ -308,8 +383,10 @@ class Broadcast {
         if (text) console.error("[radio] decoder", text);
       });
       decoder.stdout.on("data", (pcm: Buffer) => {
-        this.writePcm(pcm);
-        if (this.pendingBytes > (MP3_BYTES_PER_SEC * MAX_AHEAD_MS) / 1000) decoder.stdout?.pause();
+        if (settled) return;
+        fedBytes += pcm.length;
+        this.feedPcm(pcm);
+        if (this.aheadMs() > MAX_AHEAD_MS) decoder.stdout?.pause();
       });
       const resume = setInterval(() => {
         if (!this.running) {
@@ -317,7 +394,7 @@ class Broadcast {
           finish();
           return;
         }
-        if (this.pendingBytes <= (MP3_BYTES_PER_SEC * MAX_AHEAD_MS) / 2000) decoder.stdout?.resume();
+        if (this.aheadMs() <= MAX_AHEAD_MS / 2) decoder.stdout?.resume();
       }, 40);
       decoder.on("close", () => {
         clearInterval(resume);
@@ -369,6 +446,7 @@ class Broadcast {
     this.killEncoder();
     this.pending = [];
     this.pendingBytes = 0;
+    this.sentBytes = 0;
     this.stdinQueue = Promise.resolve();
   }
 }

@@ -43,7 +43,7 @@ describe("aired log", () => {
     const story = { title: "Slippery sections on Highway 33", url: "https://example/road", summary: "Slippery sections." };
     const id = storyId(story);
     const first = storyFingerprint(story);
-    let items = markAired([], id, first, 1_000);
+    const items = markAired([], id, first, 1_000);
     assert.equal(isFresh(items, id, first, 2_000), false);
     assert.equal(isFresh(items, id, storyFingerprint({ ...story, summary: "The highway is closed." }), 2_000), true);
     assert.equal(isFresh(items, id, first, 1_000 + AIRED_TTL_MS + 1), true);
@@ -73,7 +73,7 @@ describe("aired log", () => {
     const first = { title: "Council approves the new park downtown", url: "https://example/park", summary: "Kelowna council voted for a new park." };
     const reword = { title: "Kelowna council approves new park downtown", url: "https://example/park-2", summary: "Council voted to approve a new park." };
     assert.ok(tokenOverlap(first.title, reword.title) > 0.6);
-    let items = markAired([], { id: storyId(first), fingerprint: storyFingerprint(first), title: first.title, summary: first.summary }, 1_000);
+    const items = markAired([], { id: storyId(first), fingerprint: storyFingerprint(first), title: first.title, summary: first.summary }, 1_000);
     assert.equal(isNearDuplicate(items[0]!, reword), true);
     assert.equal(isFreshStory(items, reword, 2_000), false);
   });

@@ -72,8 +72,17 @@ function deviceId() {
   }
 }
 
+// Names the current /stream connection so /api/now can say which moment of the station its first byte was.
+let streamSid = "";
+
+function newStreamSid() {
+  streamSid = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return streamSid;
+}
+
 function nowUrl(live: boolean) {
   const params = new URLSearchParams({ live: live ? "1" : "0", player: "1" });
+  if (streamSid) params.set("sid", streamSid);
   const id = deviceId();
   if (id) params.set("device", id);
   return `/api/now?${params}`;
@@ -84,6 +93,7 @@ function streamUrl(fresh: boolean) {
   const id = deviceId();
   if (id) params.set("device", id);
   if (fresh) params.set("t", String(Date.now()));
+  params.set("sid", newStreamSid());
   return `/stream?${params}`;
 }
 
@@ -104,6 +114,10 @@ export function StationApp() {
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
   const [skew, setSkew] = useState(0);
+  // How far the audible stream trails (negative) or leads the station clock, in ms.
+  const [heardShift, setHeardShift] = useState(0);
+  const [known, setKnown] = useState<PublicSegment[]>([]);
+  const [streamMode, setStreamMode] = useState(true);
   const [requestText, setRequestText] = useState("");
   const [requestName, setRequestName] = useState("");
   const [requestNote, setRequestNote] = useState<string | null>(null);
@@ -120,6 +134,10 @@ export function StationApp() {
   const streamTries = useRef(0);
   const joinedRef = useRef(false);
   const skewRef = useRef(0);
+  const streamAheadRef = useRef<number | null>(null);
+  const bufferedMsRef = useRef<number | null>(null);
+  const streamStartRef = useRef<{ sid: string; ms: number } | null>(null);
+  const overBufferTicks = useRef(0);
   const knownRef = useRef<PublicSegment[]>([]);
   const airingRef = useRef<string | null>(null);
   const spokenRef = useRef<string | null>(null);
@@ -142,6 +160,10 @@ export function StationApp() {
     const data = (await response.json()) as PublicState;
     const nextSkew = data.serverNow - Date.now();
     skewRef.current = nextSkew;
+    streamAheadRef.current = typeof data.streamAheadMs === "number" ? data.streamAheadMs : null;
+    if (typeof data.streamStartMs === "number" && streamSid) {
+      streamStartRef.current = { sid: streamSid, ms: data.streamStartMs };
+    }
     setSkew(nextSkew);
     stationNameRef.current = data.stationName;
     const merged = new Map<string, PublicSegment>();
@@ -151,6 +173,7 @@ export function StationApp() {
     knownRef.current = [...merged.values()]
       .filter((segment) => segment.startTime + segment.durationMs > t - 60_000)
       .sort((x, y) => x.startTime - y.startTime);
+    setKnown(knownRef.current);
     setState(data);
     setError(null);
     return data;
@@ -265,6 +288,7 @@ export function StationApp() {
 
   const fallBackToClips = useCallback(() => {
     modeRef.current = "clips";
+    setStreamMode(false);
     const stream = streamAudio.current;
     if (stream) {
       stream.pause();
@@ -381,9 +405,44 @@ export function StationApp() {
     const id = window.setInterval(() => {
       setNow(Date.now());
       tick();
+      // The /stream pipe runs ahead of the station clock and the browser buffers on top of that.
+      // The server says which station moment the first byte of this connection was, and the audio
+      // element's playback position says how far into it the speakers are, so the screen follows
+      // the speakers exactly, whatever the buffering.
+      const audio = streamAudio.current;
+      if (joinedRef.current && modeRef.current === "stream" && audio && !audio.paused && audio.buffered.length) {
+        const bufferedMs = Math.max(0, (audio.buffered.end(audio.buffered.length - 1) - audio.currentTime) * 1000);
+        const smooth = bufferedMsRef.current == null ? bufferedMs : bufferedMsRef.current * 0.7 + bufferedMs * 0.3;
+        bufferedMsRef.current = smooth;
+        const start = streamStartRef.current;
+        let shift: number;
+        if (start && start.sid === streamSid) {
+          const heardMs = start.ms + audio.currentTime * 1000;
+          shift = heardMs - (Date.now() + skewRef.current);
+        } else {
+          // Mapping not known yet (first second): estimate from the buffer. Typical measured delay.
+          shift = (streamAheadRef.current ?? 1400) - smooth - 2600;
+        }
+        setHeardShift(Math.round(Math.max(-30_000, Math.min(2_000, shift)) / 50) * 50);
+        // Playing far behind live (a browser that let a backlog build up, or a long stall): rejoin.
+        const behindMs = -shift;
+        if (behindMs > 12_000) {
+          overBufferTicks.current += 1;
+          if (overBufferTicks.current > 12 && document.visibilityState === "visible") {
+            overBufferTicks.current = 0;
+            bufferedMsRef.current = null;
+            void playStream(true).catch(() => undefined);
+          }
+        } else {
+          overBufferTicks.current = 0;
+        }
+      } else if (modeRef.current !== "stream" || !joinedRef.current) {
+        bufferedMsRef.current = null;
+        setHeardShift(0);
+      }
     }, 250);
     return () => window.clearInterval(id);
-  }, [tick]);
+  }, [tick, playStream]);
 
   // Back from a sleeping tab, a dropped connection, or a lock screen: jump to live.
   useEffect(() => {
@@ -475,8 +534,20 @@ export function StationApp() {
     };
   }, [playStream, tick, fallBackToClips]);
 
-  const segment = state?.segment ?? null;
+  const liveNow = now == null ? null : now + skew;
+  // In stream mode the screen shows what is audible: the station clock moved back by the
+  // measured stream and buffer delay.
+  const heardNow = liveNow == null ? null : joined && streamMode ? liveNow + heardShift : liveNow;
+  const heardSegment =
+    joined && streamMode && heardNow != null
+      ? known.find((item) => item.startTime <= heardNow && heardNow < item.startTime + item.durationMs) ?? null
+      : null;
+  const segment = heardSegment ?? state?.segment ?? null;
   const playing = joined;
+
+  useEffect(() => {
+    if (joined && streamMode && heardSegment) updateMediaSession(heardSegment);
+  }, [joined, streamMode, heardSegment, updateMediaSession]);
   const onPlay = () => void join(true);
   const onPause = leave;
 
@@ -520,10 +591,9 @@ export function StationApp() {
     void pull(joinedRef.current);
   }
 
-  const liveNow = now == null ? null : now + skew;
   const progress =
-    segment && liveNow != null
-      ? Math.min(1, Math.max(0, (liveNow - segment.startTime) / segment.durationMs))
+    segment && heardNow != null
+      ? Math.min(1, Math.max(0, (heardNow - segment.startTime) / segment.durationMs))
       : 0;
   const clock =
     liveNow == null

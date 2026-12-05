@@ -41,7 +41,7 @@ const brief: ContentBrief = {
 
 describe("update rotation", () => {
   it("cycles categories and does not repeat a story in the same window", () => {
-    let aired = { items: [] as ReturnType<typeof markAired>, last: null as string | null, phrase: 0 };
+    const aired = { items: [] as ReturnType<typeof markAired>, last: null as string | null, phrase: 0 };
     const lines: string[] = [];
     const categories: string[] = [];
     for (let i = 0; i < 6; i += 1) {
