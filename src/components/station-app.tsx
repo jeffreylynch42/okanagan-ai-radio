@@ -57,6 +57,36 @@ function SpokenText({ text, progress }: { text: string; progress: number }) {
 
 // A short silent clip. Playing it inside the tap unlocks both audio elements, so
 // the station can change tracks later without another tap (iOS especially).
+
+function deviceId() {
+  const key = "oar_device";
+  try {
+    let id = window.localStorage.getItem(key);
+    if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      id = crypto.randomUUID();
+      window.localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return "";
+  }
+}
+
+function nowUrl(live: boolean) {
+  const params = new URLSearchParams({ live: live ? "1" : "0", player: "1" });
+  const id = deviceId();
+  if (id) params.set("device", id);
+  return `/api/now?${params}`;
+}
+
+function streamUrl(fresh: boolean) {
+  const params = new URLSearchParams({ player: "1" });
+  const id = deviceId();
+  if (id) params.set("device", id);
+  if (fresh) params.set("t", String(Date.now()));
+  return `/stream?${params}`;
+}
+
 const SILENT_WAV =
   "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=";
 
@@ -103,7 +133,7 @@ export function StationApp() {
   }, []);
 
   const pull = useCallback(async (live: boolean) => {
-    const response = await fetch(`/api/now?live=${live ? "1" : "0"}`, { cache: "no-store" });
+    const response = await fetch(nowUrl(live), { cache: "no-store" });
     if (response.status === 401) {
       setGate("locked");
       return null;
@@ -248,7 +278,7 @@ export function StationApp() {
       const audio = streamAudio.current;
       if (!audio) throw new Error("stream");
       audio.volume = 1;
-      const url = fresh ? `/stream?t=${Date.now()}` : "/stream";
+      const url = streamUrl(fresh);
       if (!audio.getAttribute("src")?.startsWith("/stream") || fresh) {
         audio.src = url;
         audio.load();

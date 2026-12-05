@@ -63,12 +63,12 @@ class Broadcast {
   private stopTimer: NodeJS.Timeout | null = null;
   private stdinQueue: Promise<void> = Promise.resolve();
 
-  subscribe(id: string, visitorId: string): ReadableStream<Uint8Array> {
+  subscribe(id: string, visitorId: string, countable = false): ReadableStream<Uint8Array> {
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;
     }
-    const unlisten = getStation().addStreamListener(visitorId);
+    const unlisten = getStation().addStreamListener(visitorId, countable);
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.clients.set(id, { controller, unlisten });

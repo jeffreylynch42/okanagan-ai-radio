@@ -47,7 +47,7 @@ export const ON_AIR_NAME = "Okanagan Radio";
 
 // Phrases that sound like generated filler. Templates avoid them; LLM rewrites that add them are dropped.
 export const FLUFF_RE =
-  /\b(folks|let'?s dive(?: in)?|in today'?s fast-paced world|it'?s important to note|stay tuned(?: for more)?|whether you'?re\b|as we all know|in this day and age|without further ado|let that sink|wrapping up|that'?s all for now|exciting news|we'?re thrilled|don'?t forget to|in conclusion|as an ai|at the end of the day|it goes without saying|needless to say|in a world where|deep dive|here'?s what you need to know|let'?s take a look|in today'?s episode|journey together|unlock your|so anyway)\b/i;
+  /\b(folks|let'?s dive(?: in)?|in today'?s fast-paced world|it'?s important to note|stay tuned(?: for more)?|whether you'?re\b|as we all know|in this day and age|without further ado|let that sink|wrapping up|that'?s all for now|exciting news|we'?re thrilled|don'?t forget to|in conclusion|as an ai|at the end of the day|it goes without saying|needless to say|in a world where|deep dive|here'?s what you need to know|let'?s take a look|in today'?s episode|journey together|unlock your|so anyway|confirmed brief|i won'?t guess|i will not guess|i won'?t invent|i will not invent|i checked (?:my |the )?(?:local )?sources|the local sources i have|i don'?t have (?:a |any )?(?:confirmed )?(?:brief|info|information|weather reading|fresh temperature|community listing))\b/i;
 
 export function hasFluff(text: string) {
   return FLUFF_RE.test(text);
@@ -78,6 +78,119 @@ export function cleanDescription(description: string) {
     .join(" ");
 }
 
+
+const PLACE_NAMES = [
+  "West Kelowna",
+  "Westside Road",
+  "Westside",
+  "Westbank",
+  "Lake Country",
+  "Big White",
+  "Silver Star",
+  "Kelowna",
+  "Peachland",
+  "Penticton",
+  "Summerland",
+  "Naramata",
+  "Merritt",
+  "Vernon",
+  "Winfield",
+  "Rutland",
+  "Osoyoos",
+  "Oliver",
+  "Kamloops",
+  "Princeton",
+  "Pennask",
+  "Okanagan",
+];
+
+type Highway = {
+  spoken: string;
+  names: RegExp;
+  typo?: RegExp;
+  context?: RegExp;
+};
+
+const HIGHWAYS: Highway[] = [
+  {
+    spoken: "Highway 97C, the Okanagan Connector",
+    names: /\b(?:(?:hwy|highway)\s*)?97\s*c\b|\bokanagan connector\b/i,
+    typo: /\b(?:(?:hwy|highway)\s*)?96\s*c\b/i,
+    context: /\b(merritt|west\s*kelowna|westbank|peachland|pennask|connector|asp(?:en)?\s*grove)\b/i,
+  },
+  { spoken: "Highway 97A", names: /\b(?:(?:hwy|highway)\s*)?97\s*a\b/i },
+  { spoken: "Highway 97B", names: /\b(?:(?:hwy|highway)\s*)?97\s*b\b/i },
+  { spoken: "Highway 97", names: /\b(?:hwy|highway)\s*97\b(?!\s*[a-c])|\bhighway 97\b/i },
+  { spoken: "Highway 33", names: /\b(?:hwy|highway)\s*33\b/i },
+  { spoken: "Highway 3", names: /\b(?:hwy|highway)\s*3\b(?!\d)/i },
+  { spoken: "Highway 6", names: /\b(?:hwy|highway)\s*6\b(?!\d)/i },
+  { spoken: "Highway 5", names: /\b(?:hwy|highway)\s*5\b(?!\d)/i },
+];
+
+function applyPlaceNames(text: string) {
+  let next = text;
+  for (const name of PLACE_NAMES) {
+    const pattern = new RegExp(`\\b${name.replace(/ /g, "\\s+")}\\b`, "ig");
+    next = next.replace(pattern, name);
+  }
+  return next;
+}
+
+export function resolveHighway(text: string): Highway | null {
+  for (const highway of HIGHWAYS) {
+    if (highway.names.test(text)) return highway;
+    if (highway.typo?.test(text) && highway.context?.test(text)) return highway;
+  }
+  return null;
+}
+
+export function normalizeRequestText(raw: string) {
+  let text = raw.replace(/\s+/g, " ").trim();
+  if (!text) return text;
+  const highway = resolveHighway(text);
+  if (highway) {
+    text = text.replace(highway.names, highway.spoken);
+    if (highway.typo) text = text.replace(highway.typo, highway.spoken);
+  } else {
+    text = text.replace(/\b(?:hwy|highway)\s*\d+\s*[a-z]?\b/gi, "the highway");
+  }
+  text = applyPlaceNames(text);
+  text = text.replace(/\b(hwy)\b/gi, "Highway");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function midSentence(text: string) {
+  if (!text) return text;
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+function requestFact(ctx: ScriptContext): string | null {
+  const request = ctx.request;
+  if (!request) return null;
+  const notes = request.notes ?? [];
+  for (const note of notes) {
+    const text = firstSentence(spoken(note.text));
+    if (!text || hasFluff(text)) continue;
+    const source = spoken(note.source);
+    if (/environment canada/i.test(source)) return text;
+    if (/drivebc/i.test(source)) return /drivebc/i.test(text) ? text : `${text} That's from DriveBC.`;
+    if (source) return `${text} That's from ${source}.`;
+    return text;
+  }
+  return relatedWeatherFact(ctx, request.text);
+}
+
+function relatedWeatherFact(ctx: ScriptContext, query: string): string | null {
+  const weather = ctx.brief.weather;
+  if (!weather) return null;
+  if (!/\b(weather|road|hwy|highway|snow|ice|wind|forecast|drive|conditions?)\b/i.test(query)) return null;
+  const alert = weather.alerts?.[0];
+  if (alert) {
+    return `Environment Canada has an alert for the Central Okanagan: ${spoken(alert.title)}.`;
+  }
+  return `It's ${weather.summary} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}.`;
+}
+
 export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">) {
   const title = spoken(track.title);
   const hook = firstSentence(cleanDescription(track.description));
@@ -101,7 +214,7 @@ export function writeIdScript(ctx: ScriptContext) {
 export function writeWeatherScript(ctx: ScriptContext) {
   const weather = ctx.brief.weather;
   if (!weather) {
-    return `${ON_AIR_NAME} in ${ctx.city}. I don't have a weather reading, so I won't guess.`;
+    return `${ON_AIR_NAME} in ${ctx.city}.`;
   }
   const alerts = weather.alerts ?? [];
   const alertLine = alerts.length
@@ -132,7 +245,7 @@ export function writeNewsScript(ctx: ScriptContext) {
 export function writeEventsScript(ctx: ScriptContext) {
   const events = ctx.brief.events.slice(0, 3);
   if (!events.length) {
-    return `${ON_AIR_NAME}. I don't have a community listing for ${ctx.region} this hour, and I won't invent one.`;
+    return `${ON_AIR_NAME} in ${ctx.region}.`;
   }
   const lines = events
     .map((event) => {
@@ -206,23 +319,19 @@ export function writeBanterScript(ctx: ScriptContext) {
   }
   const temp = weather
     ? `It's ${weather.summary} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
-    : `I'm in ${ctx.city}, and I don't have a fresh temperature.`;
+    : `I'm in ${ctx.city}.`;
   return `${ON_AIR_NAME}. ${seasonalLine(ctx, zone.month)} ${temp} I'm ${ctx.hostName}.`;
 }
 
 export function writeRequestScript(ctx: ScriptContext) {
   const request = ctx.request;
-  if (!request) return writeBanterScript(ctx);
+  if (!request) return null;
+  const fact = requestFact(ctx);
+  if (!fact || hasFluff(fact)) return null;
   const who = request.name === "A listener" ? "A listener" : request.name;
-  const asked = `${who} asked about ${spoken(request.text)}.`;
-  if (!request.notes.length) {
-    return `${ON_AIR_NAME}. ${asked} I checked the local sources I have, and I don't have a confirmed brief, so I won't guess.`;
-  }
-  const notes = request.notes
-    .slice(0, 2)
-    .map((note) => `From ${note.source}: ${spoken(note.text)}`)
-    .join(" ");
-  return `${ON_AIR_NAME}. ${asked} ${notes}`;
+  const topic = midSentence(normalizeRequestText(request.text));
+  const line = `${ON_AIR_NAME}. ${who} asked about ${topic}. ${fact}`;
+  return hasFluff(line) ? null : line;
 }
 
 export function writeTalk(topic: "id" | "weather" | "news" | "events" | "banter" | "request", ctx: ScriptContext) {
@@ -236,7 +345,7 @@ export function writeTalk(topic: "id" | "weather" | "news" | "events" | "banter"
     case "events":
       return writeEventsScript(ctx);
     case "request":
-      return writeRequestScript(ctx);
+      return writeRequestScript(ctx) ?? writeBanterScript(ctx);
     default:
       return writeBanterScript(ctx);
   }

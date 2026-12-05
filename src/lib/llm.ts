@@ -10,7 +10,7 @@ Do not summarize, moralize, or explain why a story "matters." Do not add summer,
 Match the season and topics already in the draft.
 If the draft says you do not know, keep that honesty.
 Never say who made, wrote, performed, or generated a song, and never mention Suno or AI music tools.
-Hard bans: no "folks," "let's dive in," "in today's fast-paced world," "it's important to note," "stay tuned," "whether you're...or...," rhetorical filler, emoji-ish enthusiasm, or other AI fluff.
+Hard bans: no "folks," "let's dive in," "in today's fast-paced world," "it's important to note," "stay tuned," "whether you're...or...," rhetorical filler, emoji-ish enthusiasm, or other AI fluff. Never say you do not have the information, you checked your sources, you will not guess, or you will not invent something. If a request has no confirmed fact, do not mention the request.
 Keep it tight: song intros stay at two or three sentences; news stays at the concrete fact (what, where, when, a number). Skip a story rather than pad.
 Output only the words to speak.`;
 

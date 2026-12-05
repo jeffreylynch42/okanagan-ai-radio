@@ -15,6 +15,7 @@ import {
   nextBanterTheme,
   writeFallbackIntro,
   writeLibraryIntro,
+  writeRequestScript,
   writeTalk,
   type BanterTheme,
   type ScriptContext,
@@ -23,9 +24,9 @@ import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/t
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
 const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 5;
-// A tab on a locked phone may only poll once a minute, so be generous.
-const LISTENER_TTL_MS = 180_000;
+const VERSION = 6;
+// Clip-mode players poll while audible. Stream listeners drop as soon as the socket closes.
+const LISTENER_TTL_MS = 60_000;
 // A host break nobody heard is not generated. This is the length the schedule
 // books for it so the clock keeps running while the station is unattended.
 const SKIPPED_TALK_MS = 40_000;
@@ -138,16 +139,12 @@ class Station {
   }
 
   private pruneStreamListeners() {
-    const now = Date.now();
-    for (const [key, seen] of this.streamListeners) {
-      if (now - seen > LISTENER_TTL_MS) this.streamListeners.delete(key);
-    }
+    // Stream entries are removed when the socket closes. Do not TTL-prune an open stream.
   }
 
-  addStreamListener(id: string) {
-    this.streamListeners.set(id, Date.now());
-    this.touch(id, true);
-    void this.enqueue(() => this.fill());
+  addStreamListener(id: string, countable = false) {
+    if (countable) this.streamListeners.set(id, Date.now());
+    if (countable) void this.enqueue(() => this.fill());
     return () => {
       this.streamListeners.delete(id);
     };
@@ -253,9 +250,9 @@ class Station {
     }
   }
 
-  async snapshot(visitorId: string, live: boolean): Promise<PublicState> {
-    this.touch(visitorId, live);
-    const needsCurrent = live && !this.current(Date.now());
+  async snapshot(visitorId: string, live: boolean, countable = false): Promise<PublicState> {
+    if (countable) this.touch(visitorId, live);
+    const needsCurrent = countable && live && !this.current(Date.now());
     if (needsCurrent) await this.enqueue(() => this.fill());
     else if (this.hasAudience()) void this.enqueue(() => this.fill());
     return this.view();
@@ -600,6 +597,15 @@ class Station {
       ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
       this.lastBanterTheme = ctx.banterTheme;
     }
+    if (active === "request" && request && !writeRequestScript(ctx)) {
+      this.dismissRequest(request.id);
+      request = null;
+      stories = [];
+      active = "banter";
+      ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
+      this.lastBanterTheme = ctx.banterTheme;
+      ctx.request = undefined;
+    }
     const draft = writeTalk(active, ctx);
     const rewritten = active === "id" ? { text: draft } : await maybeRewrite(draft);
     const spoken = await this.speak(rewritten.text);
@@ -684,6 +690,10 @@ class Station {
       }
     }
     this.segments = this.segments.filter((segment) => segment.startTime + segment.durationMs > now - 30_000);
+  }
+
+  private dismissRequest(id: string) {
+    this.requests = this.requests.filter((item) => item.id !== id);
   }
 
   private completeRequest(id: string) {

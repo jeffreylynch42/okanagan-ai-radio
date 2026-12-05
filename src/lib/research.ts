@@ -27,7 +27,13 @@ function tokens(value: string) {
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
-    .filter((word) => word.length > 3 && !STOP.has(word));
+    .filter((word) => word.length > 3 && !STOP.has(word) || /^(?:\d{1,3}[a-z]?|hwy|highway)$/.test(word));
+}
+
+function isConditionsQuery(query: string) {
+  return /\b(weather|forecast|road|roads|hwy|highway|snow|ice|wind|drive|conditions?|closure|slippery)\b/i.test(
+    query,
+  );
 }
 
 function trimNote(value: string) {
@@ -43,7 +49,7 @@ function matchStories(query: string, stories: Story[]): ResearchNote[] {
   if (!wanted.length) return [];
   return stories
     .map((story) => {
-      const hay = tokens(`${story.title} ${story.place}`);
+      const hay = tokens(`${story.title} ${story.summary ?? ""} ${story.place}`);
       const score = wanted.filter((word) => hay.includes(word)).length;
       return { story, score };
     })
@@ -108,11 +114,38 @@ async function duck(query: string): Promise<ResearchNote | null> {
   };
 }
 
+function weatherNotes(query: string, brief: ContentBrief): ResearchNote[] {
+  if (!isConditionsQuery(query) || !brief.weather) return [];
+  const weather = brief.weather;
+  const notes: ResearchNote[] = [];
+  for (const alert of weather.alerts ?? []) {
+    notes.push({
+      source: "Environment Canada",
+      text: `${alert.title}. ${alert.summary ?? ""}`.replace(/\s+/g, " ").trim(),
+      url: alert.url,
+    });
+  }
+  notes.push({
+    source: "Environment Canada",
+    text: `It's ${weather.summary} in Kelowna, ${Math.round(weather.tempC)} degrees, feeling like ${Math.round(weather.feelsC)}.`,
+  });
+  return notes;
+}
+
 export async function researchTopic(query: string, brief: ContentBrief): Promise<ResearchNote[]> {
-  const local = matchStories(query, [...brief.news, ...brief.events]);
-  const [wikiResult, duckResult] = await Promise.allSettled([wiki(query), duck(query)]);
-  const notes = [...local];
-  if (wikiResult.status === "fulfilled" && wikiResult.value) notes.push(wikiResult.value);
-  if (duckResult.status === "fulfilled" && duckResult.value) notes.push(duckResult.value);
-  return notes.slice(0, 3);
+  const local = matchStories(query, [...brief.news, ...brief.events, ...brief.sports]);
+  const notes = [...local, ...weatherNotes(query, brief)];
+  // Conditions questions should stay on local road and weather facts, not a generic encyclopedia summary.
+  if (!isConditionsQuery(query)) {
+    const [wikiResult, duckResult] = await Promise.allSettled([wiki(query), duck(query)]);
+    if (wikiResult.status === "fulfilled" && wikiResult.value) notes.push(wikiResult.value);
+    if (duckResult.status === "fulfilled" && duckResult.value) notes.push(duckResult.value);
+  }
+  const seen = new Set<string>();
+  return notes.filter((note) => {
+    const key = note.text.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 3);
 }

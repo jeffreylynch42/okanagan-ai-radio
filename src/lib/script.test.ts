@@ -9,7 +9,9 @@ import {
   writeLibraryIntro,
   writeNewsScript,
   writeWeatherScript,
+  writeRequestScript,
   hasFluff,
+  normalizeRequestText,
 } from "./script";
 
 const brief: ContentBrief = {
@@ -121,5 +123,47 @@ describe("fluff filter", () => {
       hasFluff("Council approved the new park. That's from Castanet."),
       false,
     );
+    assert.equal(hasFluff("I checked the local sources I have, and I don't have a confirmed brief, so I won't guess."), true);
+    assert.equal(hasFluff("I don't have a weather reading, so I won't guess."), true);
+  });
+});
+
+describe("request copy", () => {
+  it("normalizes a clearly mistyped 97C request and airs a weather fact, not a hedge", () => {
+    assert.equal(
+      normalizeRequestText("Weather on hwy 96c from west kelowna to Merritt"),
+      "Weather on Highway 97C, the Okanagan Connector from West Kelowna to Merritt",
+    );
+    const script = writeRequestScript({
+      ...ctx,
+      request: { name: "Ryan", text: "Weather on hwy 96c from west kelowna to Merritt", notes: [] },
+    });
+    assert.match(script ?? "", /Highway 97C/);
+    assert.match(script ?? "", /snow|minus 3/i);
+    assert.doesNotMatch(script ?? "", /confirmed brief|won't guess|checked the local sources/i);
+  });
+
+  it("does not invent a highway number when the typo is ambiguous, and skips a request with no fact", () => {
+    assert.equal(normalizeRequestText("what about hwy 96c"), "What about the highway");
+    const script = writeRequestScript({
+      ...ctx,
+      brief: { ...brief, weather: null },
+      request: { name: "Ryan", text: "Tell me a secret about the mayor", notes: [] },
+    });
+    assert.equal(script, null);
+  });
+
+  it("airs one confirmed note without a source-check hedge", () => {
+    const script = writeRequestScript({
+      ...ctx,
+      request: {
+        name: "Ryan",
+        text: "the Westside Road closure",
+        notes: [{ source: "DriveBC", text: "Westside Road is closed at Gellatly for a slide." }],
+      },
+    });
+    assert.match(script ?? "", /Westside Road is closed at Gellatly/);
+    assert.match(script ?? "", /DriveBC/);
+    assert.doesNotMatch(script ?? "", /I checked|I won't guess|confirmed brief/i);
   });
 });
