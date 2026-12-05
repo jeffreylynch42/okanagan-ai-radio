@@ -192,8 +192,18 @@ class Broadcast {
   private pace() {
     if (!this.running) return;
     const wall = Date.now();
-    while (this.pending.length && this.origin + this.sentBytes / MP3_BYTES_PER_MS <= wall + PREROLL_MS) {
-      const chunk = this.pending.shift()!;
+    // Send up to the lead allowed by the clock, in slices so bytes reach listeners in a steady
+    // trickle instead of whatever size the encoder happened to flush.
+    while (this.pending.length) {
+      const allowed = Math.floor(((wall + PREROLL_MS - this.origin) * MP3_BYTES_PER_MS) - this.sentBytes);
+      if (allowed < 256) break;
+      let chunk = this.pending[0]!;
+      if (chunk.length > allowed) {
+        this.pending[0] = chunk.subarray(allowed);
+        chunk = chunk.subarray(0, allowed);
+      } else {
+        this.pending.shift();
+      }
       this.pendingBytes -= chunk.length;
       this.sentBytes += chunk.length;
       this.ring.push(chunk);
