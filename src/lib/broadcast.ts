@@ -5,9 +5,11 @@ import { getStation, type LiveCue } from "@/lib/station";
 const SAMPLE_RATE = 44_100;
 const CHANNELS = 2;
 const MP3_BYTES_PER_SEC = 16_000;
-const PREROLL_MS = 1_500;
-const RING_MS = 2_000;
-const MAX_AHEAD_MS = 6_000;
+// Lead over real time. The pipe runs this far ahead of the clock, and a new listener is handed the
+// same amount as an instant burst, so phones on cellular have ~15s of cushion before they can run dry.
+const PREROLL_MS = 15_000;
+const RING_MS = 15_000;
+const MAX_AHEAD_MS = 19_000;
 // If the producer falls this far behind the wall clock, skip forward to live instead of drifting.
 const UNDERRUN_MS = 1_500;
 // Silence primed into the encoder plus its own delay: content lands this much after its byte time.
@@ -15,7 +17,8 @@ const PRIME_MS = 145;
 const PCM_BYTES_PER_MS = (SAMPLE_RATE * CHANNELS * 2) / 1000;
 const MP3_BYTES_PER_MS = MP3_BYTES_PER_SEC / 1000;
 const GRACE_MS = 20_000;
-const SLOW_CLIENT_BYTES = 256_000;
+// A client this far behind (about 60s of audio) is not reading at all; the burst alone is ~250KB.
+const SLOW_CLIENT_BYTES = 1_000_000;
 
 type Client = {
   controller: ReadableStreamDefaultController<Uint8Array>;
@@ -83,7 +86,7 @@ class Broadcast {
     return this.starts.get(id) ?? null;
   }
 
-  subscribe(id: string, visitorId: string, countable = false): ReadableStream<Uint8Array> {
+  subscribe(id: string, visitorId: string, countable = false, sid = ""): ReadableStream<Uint8Array> {
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;
@@ -93,7 +96,10 @@ class Broadcast {
       start: (controller) => {
         this.clients.set(id, { controller, unlisten });
         const burst = this.ring.burst();
-        this.starts.set(id, Math.round(this.sentPositionMs() - burst.length / MP3_BYTES_PER_MS));
+        // Safari sends a probe request for the same URL and aborts it. Each request is its own
+        // connection (id is unique); the page's sid only picks where the start time is stored, and the
+        // latest request for a sid is the one that plays.
+        if (sid) this.starts.set(sid, Math.round(this.sentPositionMs() - burst.length / MP3_BYTES_PER_MS));
         if (this.starts.size > 200) {
           const oldest = this.starts.keys().next().value;
           if (oldest !== undefined) this.starts.delete(oldest);
@@ -152,6 +158,9 @@ class Broadcast {
     this.sentBytes = 0;
     this.pending = [];
     this.pendingBytes = 0;
+    // The ring belongs to the old timeline. Handing it to a new listener would play stale audio
+    // and break the start-time mapping.
+    this.ring = new ByteRing();
   }
 
   // Station-clock time of the audio at the end of what has been sent to listeners.
@@ -447,6 +456,7 @@ class Broadcast {
     this.pending = [];
     this.pendingBytes = 0;
     this.sentBytes = 0;
+    this.ring = new ByteRing();
     this.stdinQueue = Promise.resolve();
   }
 }

@@ -8,8 +8,9 @@ export async function GET(request: NextRequest) {
   await connection();
   const visitorId = deviceFromRequest(request);
   const asked = request.nextUrl.searchParams.get("sid") ?? "";
-  const streamId = /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : randomUUID();
-  const body = getBroadcast().subscribe(streamId, visitorId, isCountableListener(request));
+  const sid = /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : "";
+  const streamId = randomUUID();
+  const body = getBroadcast().subscribe(streamId, visitorId, isCountableListener(request), sid);
   const response = new NextResponse(body, {
     headers: {
       "Content-Type": "audio/mpeg",

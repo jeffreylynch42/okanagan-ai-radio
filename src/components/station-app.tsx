@@ -151,6 +151,7 @@ export function StationApp() {
   }, []);
 
   const pull = useCallback(async (live: boolean) => {
+    const requestedSid = streamSid;
     const response = await fetch(nowUrl(live), { cache: "no-store" });
     if (response.status === 401) {
       setGate("locked");
@@ -161,8 +162,9 @@ export function StationApp() {
     const nextSkew = data.serverNow - Date.now();
     skewRef.current = nextSkew;
     streamAheadRef.current = typeof data.streamAheadMs === "number" ? data.streamAheadMs : null;
-    if (typeof data.streamStartMs === "number" && streamSid) {
-      streamStartRef.current = { sid: streamSid, ms: data.streamStartMs };
+    if (typeof data.streamStartMs === "number" && requestedSid) {
+      // Tag it with the connection it was asked about, not whichever one is current when it lands.
+      streamStartRef.current = { sid: requestedSid, ms: data.streamStartMs };
     }
     setSkew(nextSkew);
     stationNameRef.current = data.stationName;
@@ -424,11 +426,12 @@ export function StationApp() {
           shift = (streamAheadRef.current ?? 1400) - smooth - 2600;
         }
         setHeardShift(Math.round(Math.max(-30_000, Math.min(2_000, shift)) / 50) * 50);
-        // Playing far behind live (a browser that let a backlog build up, or a long stall): rejoin.
+        // Only a very long backlog (minutes of stall) is worth a reload, which is audible. A phone
+        // that is merely a few seconds behind live keeps playing without a break.
         const behindMs = -shift;
-        if (behindMs > 12_000) {
+        if (behindMs > 90_000) {
           overBufferTicks.current += 1;
-          if (overBufferTicks.current > 12 && document.visibilityState === "visible") {
+          if (overBufferTicks.current > 40 && document.visibilityState === "visible") {
             overBufferTicks.current = 0;
             bufferedMsRef.current = null;
             void playStream(true).catch(() => undefined);
@@ -526,11 +529,37 @@ export function StationApp() {
     const onPlaying = () => {
       streamTries.current = 0;
     };
+    // A live stream never ends. If the server or network closed it, reconnect right away.
+    const onEnded = () => {
+      if (!joinedRef.current || modeRef.current !== "stream") return;
+      void playStream(true).catch(() => undefined);
+    };
     audio.addEventListener("error", onError);
     audio.addEventListener("playing", onPlaying);
+    audio.addEventListener("ended", onEnded);
+    // Playback that should be running but has not advanced for 10s (dead connection, not just a
+    // slow one) gets a fresh connection. Short stalls are left alone so the buffer can refill.
+    let lastTime = -1;
+    let frozenTicks = 0;
+    const watchdog = window.setInterval(() => {
+      if (!joinedRef.current || modeRef.current !== "stream" || audio.paused || audio.ended) {
+        frozenTicks = 0;
+        lastTime = -1;
+        return;
+      }
+      if (audio.currentTime === lastTime) frozenTicks += 1;
+      else frozenTicks = 0;
+      lastTime = audio.currentTime;
+      if (frozenTicks >= 10) {
+        frozenTicks = 0;
+        void playStream(true).catch(() => undefined);
+      }
+    }, 1000);
     return () => {
+      window.clearInterval(watchdog);
       audio.removeEventListener("error", onError);
       audio.removeEventListener("playing", onPlaying);
+      audio.removeEventListener("ended", onEnded);
     };
   }, [playStream, tick, fallBackToClips]);
 
