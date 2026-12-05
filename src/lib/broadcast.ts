@@ -10,6 +10,10 @@ const MP3_BYTES_PER_SEC = 16_000;
 const PREROLL_MS = 15_000;
 const RING_MS = 15_000;
 const MAX_AHEAD_MS = 19_000;
+// The decoder pauses at MAX_AHEAD_MS and resumes here. This must stay above PREROLL_MS: the pacer
+// sends up to PREROLL_MS ahead of the clock, so if the decoder were allowed to drain below that
+// the pipe would run dry and listeners would see a multi-second gap in byte arrival.
+const RESUME_AHEAD_MS = PREROLL_MS + 1_000;
 // If the producer falls this far behind the wall clock, skip forward to live instead of drifting.
 const UNDERRUN_MS = 1_500;
 // Silence primed into the encoder plus its own delay: content lands this much after its byte time.
@@ -405,7 +409,7 @@ class Broadcast {
           finish();
           return;
         }
-        if (this.aheadMs() <= MAX_AHEAD_MS / 2) decoder.stdout?.resume();
+        if (this.aheadMs() <= RESUME_AHEAD_MS) decoder.stdout?.resume();
       }, 40);
       decoder.on("close", () => {
         clearInterval(resume);
