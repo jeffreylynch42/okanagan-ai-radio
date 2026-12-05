@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: #07141c;
+  --color-foreground: #f3e6d4;
+  --color-primary: #e8a15a;
+  --color-primary-foreground: #1a1208;
+  --color-muted-foreground: #b7c7ce;
+  --color-border: rgb(243 230 212 / 0.16);
+  --color-ring: #e8a15a;
+  --color-destructive: #e07a6a;
+  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  min-height: 100dvh;
+  color: var(--color-foreground);
+  background:
+    radial-gradient(900px 420px at 100% -10%, rgb(232 161 90 / 0.28), transparent 55%),
+    radial-gradient(700px 480px at -10% 110%, rgb(46 120 96 / 0.32), transparent 50%),
+    radial-gradient(520px 280px at 50% 0%, rgb(110 176 192 / 0.14), transparent 60%),
+    #07141c;
+  font-family: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-display {
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-optical-sizing: auto;
+}
+
+.station-card {
+  border: 1px solid rgb(243 230 212 / 0.14);
+  border-radius: 1.5rem;
+  background: rgb(16 36 48 / 0.72);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.25);
+  backdrop-filter: blur(10px);
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq 0.9s ease-in-out infinite;
+}
+
+.eq-bar:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.eq-bar:nth-child(3) {
+  animation-delay: 0.28s;
+}
+
+.eq-bar:nth-child(4) {
+  animation-delay: 0.08s;
+}
+
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar {
+    animation: none;
+    transform: scaleY(0.7);
+  }
+}

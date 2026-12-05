@@ -1,0 +1,85 @@
+export type Story = {
+  title: string;
+  url: string;
+  source: string;
+  place: string;
+  publishedAt: number | null;
+};
+
+export type WeatherBrief = {
+  tempC: number;
+  feelsC: number;
+  code: number;
+  summary: string;
+  windKmh: number;
+  precipMm: number;
+  todayMax: number;
+  todayMin: number;
+  precipProb: number;
+  sunrise: string;
+  sunset: string;
+  tomorrowSummary: string;
+  tomorrowMax: number;
+  tomorrowMin: number;
+};
+
+export type ResearchNote = {
+  source: string;
+  text: string;
+  url?: string;
+};
+
+export type ContentBrief = {
+  fetchedAt: number;
+  weather: WeatherBrief | null;
+  news: Story[];
+  events: Story[];
+  newsStale: boolean;
+  errors: string[];
+};
+
+export type PublicTrack = {
+  origin: "library" | "fallback";
+  title: string;
+  artist: string;
+  credit: string;
+  description: string;
+  license: string;
+  licenseUrl: string;
+  sourceUrl: string;
+};
+
+export type PublicSegment = {
+  id: string;
+  kind: "talk" | "music";
+  topic: string;
+  title: string;
+  script: string | null;
+  audioUrl: string | null;
+  startTime: number;
+  durationMs: number;
+  track: PublicTrack | null;
+  stories: { title: string; url: string; source: string }[];
+  request: { name: string; text: string } | null;
+};
+
+export type PublicState = {
+  stationName: string;
+  hostName: string;
+  city: string;
+  region: string;
+  serverNow: number;
+  listeners: number;
+  voice: "cloud" | "espeak" | "browser";
+  libraryCount: number;
+  segment: PublicSegment | null;
+  upNext: { title: string; topic: string; kind: string }[];
+  requests: { id: string; name: string; text: string; status: "queued" | "on-air" }[];
+  credits: {
+    title: string;
+    artist: string;
+    license: string;
+    licenseUrl: string;
+    credit: string;
+  }[];
+};

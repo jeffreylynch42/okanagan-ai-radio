@@ -1,0 +1,55 @@
+# Paid web service plus a 1 GB disk so uploaded songs survive restarts.
+# Prices checked 5 Dec 2026 on https://render.com/pricing : the 0.5 CPU / 512 MB
+# plan is $7/month, and persistent disks are $0.25 per GB per month.
+# Do not sync this blueprint if you only want Render's free tier. Free instances
+# cannot attach a disk, and uploads disappear when the service sleeps or redeploys.
+services:
+  - type: web
+    name: okanagan-ai-radio
+    runtime: node
+    plan: 0.5c-512mb
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: song-library
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: LIBRARY_DIR
+        value: /var/data/library
+      - key: STATION_NAME
+        value: Okanagan AI Radio
+      - key: HOST_NAME
+        value: Riley
+      - key: STATION_CITY
+        value: Kelowna
+      - key: STATION_REGION
+        value: the Okanagan
+      - key: STATION_LAT
+        value: "49.888"
+      - key: STATION_LON
+        value: "-119.496"
+      - key: STATION_TIMEZONE
+        value: America/Vancouver
+      - key: LLM_BASE_URL
+        value: https://api.openai.com/v1
+      - key: LLM_MODEL
+        value: gpt-4o-mini
+      - key: TTS_BASE_URL
+        value: https://api.openai.com/v1
+      - key: TTS_MODEL
+        value: tts-1
+      - key: TTS_VOICE
+        value: alloy
+      - key: ADMIN_PASSCODE
+        sync: false
+      - key: STATION_PASSCODE
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: TTS_API_KEY
+        sync: false

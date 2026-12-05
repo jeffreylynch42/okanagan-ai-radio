@@ -1,0 +1,46 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { ADMIN_COOKIE, SESSION_COOKIE, adminAllowed, listenerAllowed } from "@/lib/auth";
+
+export async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (
+    path.startsWith("/_next") ||
+    path === "/favicon.ico" ||
+    path === "/icon.svg" ||
+    path === "/api/auth" ||
+    path === "/api/admin/login" ||
+    path === "/api/health"
+  ) {
+    return NextResponse.next();
+  }
+
+  if (path.startsWith("/api/admin")) {
+    const allowed = await adminAllowed(request.cookies.get(ADMIN_COOKIE)?.value);
+    if (!allowed) {
+      return NextResponse.json({ error: "The song library is locked.", code: "admin" }, { status: 401 });
+    }
+    return NextResponse.next();
+  }
+
+  if (path.startsWith("/admin")) return NextResponse.next();
+
+  const needsListener =
+    path.startsWith("/api/now") ||
+    path.startsWith("/api/requests") ||
+    path.startsWith("/api/media") ||
+    path.startsWith("/api/library") ||
+    path.startsWith("/music/");
+
+  if (needsListener) {
+    const adminPreview = path.startsWith("/api/library") && (await adminAllowed(request.cookies.get(ADMIN_COOKIE)?.value));
+    if (!adminPreview && !listenerAllowed(request.cookies.get(SESSION_COOKIE)?.value)) {
+      return NextResponse.json({ error: "This station is locked.", code: "locked" }, { status: 401 });
+    }
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+};

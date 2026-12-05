@@ -1,0 +1,37 @@
+export function zonedParts(date: Date, timeZone: string) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    hourCycle: "h23",
+    minute: "2-digit",
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+  const bag: Record<string, string> = {};
+  for (const part of fmt.formatToParts(date)) bag[part.type] = part.value;
+  return {
+    hour: Number(bag.hour),
+    minute: bag.minute ?? "00",
+    weekday: bag.weekday ?? "",
+    month: bag.month ?? "",
+    day: Number(bag.day),
+  };
+}
+
+export function daypart(hour: number): "morning" | "afternoon" | "evening" | "night" {
+  if (hour < 5 || hour >= 21) return "night";
+  if (hour < 12) return "morning";
+  if (hour < 17) return "afternoon";
+  return "evening";
+}
+
+export function clockLabel(iso: string) {
+  const match = /T(\d{2}):(\d{2})/.exec(iso);
+  if (!match) return iso;
+  let hour = Number(match[1]);
+  const minute = match[2];
+  const suffix = hour >= 12 ? "p.m." : "a.m.";
+  hour = hour % 12 || 12;
+  return `${hour}:${minute} ${suffix}`;
+}

@@ -1,0 +1,63 @@
+export type AppConfig = {
+  stationName: string;
+  hostName: string;
+  city: string;
+  region: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  passcode: string;
+  adminPasscode: string;
+  llmApiKey: string;
+  llmBaseUrl: string;
+  llmModel: string;
+  ttsApiKey: string;
+  ttsBaseUrl: string;
+  ttsModel: string;
+  ttsVoice: string;
+  libraryDir: string;
+  contentRefreshMs: number;
+  requestLimitPerHour: number;
+  requestMinIntervalMs: number;
+};
+
+function num(value: string | undefined, fallback: number) {
+  if (!value) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+export function loadConfig(): AppConfig {
+  const llmKey = process.env.LLM_API_KEY?.trim() ?? "";
+  const llmBase = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+  const ttsBase = (process.env.TTS_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+  const ttsDisabled = process.env.TTS_DISABLE === "1";
+  const llmIsOpenAi =
+    !process.env.LLM_BASE_URL || process.env.LLM_BASE_URL.includes("api.openai.com");
+  const ttsKey = ttsDisabled
+    ? ""
+    : (process.env.TTS_API_KEY?.trim() || (llmIsOpenAi && !process.env.TTS_BASE_URL ? llmKey : ""));
+
+  return {
+    stationName: process.env.STATION_NAME?.trim() || "Okanagan AI Radio",
+    hostName: process.env.HOST_NAME?.trim() || "Riley",
+    city: process.env.STATION_CITY?.trim() || "Kelowna",
+    region: process.env.STATION_REGION?.trim() || "the Okanagan",
+    latitude: num(process.env.STATION_LAT, 49.888),
+    longitude: num(process.env.STATION_LON, -119.496),
+    timezone: process.env.STATION_TIMEZONE?.trim() || "America/Vancouver",
+    passcode: process.env.STATION_PASSCODE?.trim() ?? "",
+    adminPasscode: process.env.ADMIN_PASSCODE?.trim() ?? "",
+    llmApiKey: llmKey,
+    llmBaseUrl: llmBase,
+    llmModel: process.env.LLM_MODEL?.trim() || "gpt-4o-mini",
+    ttsApiKey: ttsKey,
+    ttsBaseUrl: ttsBase,
+    ttsModel: process.env.TTS_MODEL?.trim() || "tts-1",
+    ttsVoice: process.env.TTS_VOICE?.trim() || "alloy",
+    libraryDir: process.env.LIBRARY_DIR?.trim() || "",
+    contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 20)) * 60_000,
+    requestLimitPerHour: Math.max(1, num(process.env.REQUEST_LIMIT_PER_HOUR, 6)),
+    requestMinIntervalMs: Math.max(10, num(process.env.REQUEST_MIN_INTERVAL_SECONDS, 180)) * 1000,
+  };
+}
