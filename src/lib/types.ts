@@ -4,6 +4,8 @@ export type Story = {
   source: string;
   place: string;
   publishedAt: number | null;
+  summary?: string;
+  scope?: "local" | "provincial" | "national";
 };
 
 export type WeatherBrief = {
@@ -21,6 +23,7 @@ export type WeatherBrief = {
   tomorrowSummary: string;
   tomorrowMax: number;
   tomorrowMin: number;
+  alerts?: { title: string; summary: string; url: string }[];
 };
 
 export type ResearchNote = {
@@ -34,6 +37,7 @@ export type ContentBrief = {
   weather: WeatherBrief | null;
   news: Story[];
   events: Story[];
+  sports: Story[];
   newsStale: boolean;
   errors: string[];
 };

@@ -1,39 +1,73 @@
 import type { AppConfig } from "@/lib/config";
 import { loadConfig } from "@/lib/config";
-import { parseFeedXml } from "@/lib/rss";
+import { isImpactStory } from "@/lib/impact";
+import { parseFeedXml, type FeedItem } from "@/lib/rss";
 import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
 import { describeWeatherCode } from "@/lib/weather-codes";
 
 const LOCAL_RE =
-  /kelowna|west kelowna|westbank|peachland|lake country|okanagan|vernon|penticton|summerland|osoyoos|oliver|rutland|big white|rockets|ubco|knox|winfield|naramata/i;
+  /kelowna|west kelowna|westbank|peachland|lake country|okanagan|vernon|penticton|summerland|osoyoos|oliver|rutland|big white|silver\s*star|rockets|ubco|knox|winfield|naramata/i;
 const EVENT_RE =
-  /\b(festival|market|concert|tickets|fireworks|parade|tournament|game|exhibition|theatre|theater|fair|marathon|gala|fundraiser|comedy|rodeo|regatta|workshop|new year|ring in|live music|playoffs?|season opener)\b/i;
+  /\b(festival|market|concert|tickets|fireworks|parade|tournament|game|exhibition|theatre|theater|fair|marathon|gala|fundraiser|comedy|rodeo|regatta|workshop|new year|ring in|live music|playoffs?|season opener|registration|santa bus|street market|ice rink)\b/i;
 const SPORTS_RE = /rocket|kelowna|okanagan|whl|penticton|vernon|west kelowna/i;
+const LOCAL_ROAD_RE =
+  /\b(highway\s*97c?|hwy\.?\s*97c?|highway\s*33|hwy\.?\s*33|westside\s*r(?:oa)?d|harvey(?:\s*avenue|\s*ave)?|kelowna|west kelowna|peachland|lake country|vernon|penticton|summerland|winfield|rutland)\b/i;
+
+export type FeedScope = "local" | "provincial" | "national";
 
 type FeedSpec = {
   url: string;
   source: string;
   place: string;
-  tier: "kelowna" | "nearby" | "valley" | "sports" | "filtered";
+  tier: "kelowna" | "nearby" | "valley" | "sports" | "filtered" | "official" | "provincial" | "national";
+  scope: FeedScope;
+  official?: boolean;
+  requireLocal?: boolean;
 };
 
 const FEEDS: FeedSpec[] = [
-  { url: "https://www.castanet.net/rss/page-1.xml", source: "Castanet", place: "Kelowna", tier: "kelowna" },
-  { url: "https://www.castanet.net/rss/page-101.xml", source: "Castanet", place: "West Kelowna", tier: "nearby" },
-  { url: "https://www.castanet.net/rss/page-86.xml", source: "Castanet", place: "Peachland", tier: "nearby" },
-  { url: "https://www.kelownacapnews.com/feed/", source: "Kelowna Capital News", place: "Kelowna", tier: "filtered" },
-  { url: "https://www.castanet.net/rss/page-2.xml", source: "Castanet", place: "Vernon", tier: "valley" },
-  { url: "https://www.castanet.net/rss/page-21.xml", source: "Castanet", place: "Penticton", tier: "valley" },
-  { url: "https://www.castanet.net/rss/page-7.xml", source: "Castanet Sports", place: "Kelowna", tier: "sports" },
+  { url: "https://www.castanet.net/rss/page-1.xml", source: "Castanet", place: "Kelowna", tier: "kelowna", scope: "local" },
+  { url: "https://www.castanet.net/rss/page-101.xml", source: "Castanet", place: "West Kelowna", tier: "nearby", scope: "local" },
+  { url: "https://www.castanet.net/rss/page-86.xml", source: "Castanet", place: "Peachland", tier: "nearby", scope: "local" },
+  { url: "https://www.kelownacapnews.com/feed/", source: "Kelowna Capital News", place: "Kelowna", tier: "filtered", scope: "local", requireLocal: true },
+  { url: "https://www.kelownanow.com/feed/", source: "Kelowna Now", place: "Kelowna", tier: "filtered", scope: "local", requireLocal: true },
+  { url: "https://www.castanet.net/rss/page-2.xml", source: "Castanet", place: "Vernon", tier: "valley", scope: "local" },
+  { url: "https://www.castanet.net/rss/page-21.xml", source: "Castanet", place: "Penticton", tier: "valley", scope: "local" },
+  { url: "https://www.castanet.net/rss/page-7.xml", source: "Castanet Sports", place: "Kelowna", tier: "sports", scope: "local" },
+  { url: "https://www.interiorhealth.ca/stories/feed", source: "Interior Health", place: "Interior", tier: "official", scope: "local" },
   {
     url: "https://rss.cbc.ca/lineup/canada-britishcolumbia.xml",
     source: "CBC British Columbia",
     place: "B.C.",
-    tier: "filtered",
+    tier: "provincial",
+    scope: "provincial",
+  },
+  { url: "https://news.gov.bc.ca/feed", source: "BC Gov News", place: "B.C.", tier: "official", scope: "provincial", official: true },
+  { url: "https://news.gov.bc.ca/ministries/finance/feed", source: "BC Gov News", place: "B.C.", tier: "official", scope: "provincial", official: true },
+  { url: "https://rss.cbc.ca/lineup/canada.xml", source: "CBC News", place: "Canada", tier: "national", scope: "national" },
+  {
+    url: "https://api.io.canada.ca/io-server/gc/news/en/v2?format=atom&sort=publishedDate&orderBy=desc&pick=50&type=newsreleases",
+    source: "Government of Canada",
+    place: "Canada",
+    tier: "official",
+    scope: "national",
+    official: true,
+  },
+  {
+    url: "https://www.bankofcanada.ca/content_type/press-releases/feed/",
+    source: "Bank of Canada",
+    place: "Canada",
+    tier: "official",
+    scope: "national",
+    official: true,
   },
 ];
 
 const HOUR = 60 * 60 * 1000;
+const DRIVEBC_URL =
+  "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&area_id=drivebc.ca/5&limit=100";
+const EC_ALERTS_URL = "https://weather.gc.ca/rss/battleboard/bcrm3_e.xml";
+const BOC_RATE_URL = "https://www.bankofcanada.ca/valet/observations/V39079/json?recent=40";
 
 function num(value: unknown) {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -44,7 +78,7 @@ async function fetchText(url: string) {
   const response = await fetch(url, {
     headers: {
       "User-Agent": "OkanaganAIRadio/1.0 (personal friends station)",
-      Accept: "application/rss+xml, application/xml, application/json, text/xml, */*",
+      Accept: "application/rss+xml, application/atom+xml, application/xml, application/json, text/xml, */*",
     },
     signal: AbortSignal.timeout(8000),
     cache: "no-store",
@@ -53,18 +87,176 @@ async function fetchText(url: string) {
   return response.text();
 }
 
-function tierRank(tier: FeedSpec["tier"]) {
-  if (tier === "kelowna") return 0;
-  if (tier === "nearby") return 1;
-  if (tier === "sports") return 2;
-  if (tier === "valley") return 3;
-  return 4;
+function tierRank(tier: FeedSpec["tier"] | "roads" | "alerts") {
+  if (tier === "roads" || tier === "alerts") return 0;
+  if (tier === "kelowna") return 1;
+  if (tier === "nearby") return 2;
+  if (tier === "official" ) return 3;
+  if (tier === "sports") return 4;
+  if (tier === "valley") return 5;
+  if (tier === "provincial") return 6;
+  if (tier === "national") return 7;
+  return 8;
 }
 
 function allowItem(spec: FeedSpec, title: string, summary: string) {
-  if (spec.tier === "filtered") return LOCAL_RE.test(`${title} ${summary}`);
-  if (spec.tier === "sports") return SPORTS_RE.test(`${title} ${summary}`);
-  return true;
+  const hay = `${title} ${summary}`;
+  if (spec.requireLocal || spec.tier === "filtered") {
+    if (!LOCAL_RE.test(hay)) return false;
+  }
+  if (spec.tier === "sports") return SPORTS_RE.test(hay);
+  return isImpactStory(title, summary);
+}
+
+export function isUsefulEvent(title: string, summary = "") {
+  if (!EVENT_RE.test(`${title} ${summary}`)) return false;
+  return isImpactStory(title, summary) || /\b(parade|market|registration|road closure|ice rink|santa bus|recreation|community award)\b/i.test(`${title} ${summary}`);
+}
+
+type RankedStory = Story & { tier: FeedSpec["tier"] | "roads" | "alerts" };
+
+export function selectNews(stories: RankedStory[], now = Date.now()) {
+  const fresh = stories.filter((story) => story.publishedAt == null || now - story.publishedAt <= 72 * HOUR);
+  const week = stories.filter((story) => story.publishedAt == null || now - story.publishedAt <= 7 * 24 * HOUR);
+  const pool = fresh.length >= 1 ? fresh : week;
+  const newsStale = fresh.length < 1 && week.length > 0;
+  const ranked = pool.slice().sort((a, b) => {
+    const scopeRank = (scope: Story["scope"]) => (scope === "local" ? 0 : scope === "provincial" ? 1 : 2);
+    const scope = scopeRank(a.scope) - scopeRank(b.scope);
+    if (scope !== 0) return scope;
+    const tier = tierRank(a.tier) - tierRank(b.tier);
+    if (tier !== 0) return tier;
+    return (b.publishedAt ?? 0) - (a.publishedAt ?? 0);
+  });
+
+  const toStory = (story: RankedStory): Story => ({
+    title: story.title,
+    url: story.url,
+    source: story.source,
+    place: story.place,
+    publishedAt: story.publishedAt,
+    summary: story.summary,
+    scope: story.scope,
+  });
+
+  const events = ranked
+    .filter((story) => story.scope === "local" && isUsefulEvent(story.title, story.summary))
+    .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
+    .slice(0, 3)
+    .map(toStory);
+
+  const eventKeys = new Set(events.map((event) => event.title));
+  const sports = ranked
+    .filter((story) => story.tier === "sports" && !eventKeys.has(story.title))
+    .slice(0, 3)
+    .map(toStory);
+
+  const candidates = ranked.filter((story) => {
+    if (eventKeys.has(story.title) || story.tier === "sports") return false;
+    if (story.tier === "roads" || story.tier === "alerts") return true;
+    return isImpactStory(story.title, story.summary);
+  });
+  const local = candidates.filter((story) => story.scope === "local").slice(0, 2);
+  const provincial = candidates.filter((story) => story.scope === "provincial").slice(0, 1);
+  const national = candidates.filter((story) => story.scope === "national").slice(0, 1);
+  const picked = [...local, ...provincial, ...national];
+  const seen = new Set(picked.map((story) => story.title));
+  for (const story of candidates) {
+    if (picked.length >= 3) break;
+    if (seen.has(story.title)) continue;
+    picked.push(story);
+    seen.add(story.title);
+  }
+  const news = picked.slice(0, 3).map(toStory);
+  return { news, events, sports, newsStale };
+}
+
+type DriveBcEvent = {
+  url?: string;
+  headline?: string;
+  description?: string;
+  severity?: string;
+  event_type?: string;
+  updated?: string;
+  created?: string;
+  roads?: { name?: string; from?: string; to?: string }[];
+};
+
+export function driveBcStories(events: DriveBcEvent[], now = Date.now()): RankedStory[] {
+  const stories: RankedStory[] = [];
+  for (const event of events) {
+    const roads = (event.roads ?? []).map((road) => road.name ?? "").filter(Boolean).join(", ");
+    const description = event.description ?? "";
+    const hay = `${event.headline ?? ""} ${description} ${roads}`;
+    if (!LOCAL_ROAD_RE.test(hay)) continue;
+    const updated = event.updated ? Date.parse(event.updated) : event.created ? Date.parse(event.created) : null;
+    const age = updated != null ? now - updated : 0;
+    const kind = (event.event_type ?? "").toUpperCase();
+    if (kind === "ROAD_CONDITION" && age > 36 * HOUR) continue;
+    if (kind === "CONSTRUCTION" && age > 21 * 24 * HOUR) continue;
+    const roadLabel = roads || "area highways";
+    const headline = (event.headline ?? "Road update").replace(/_/g, " ");
+    const title = `${headline} on ${roadLabel}`;
+    stories.push({
+      title,
+      url: event.url ?? "https://www.drivebc.ca/",
+      source: "DriveBC",
+      place: roadLabel,
+      publishedAt: Number.isFinite(updated) ? updated : null,
+      summary: description.replace(/\s+/g, " ").trim().slice(0, 400),
+      scope: "local",
+      tier: "roads",
+    });
+  }
+  return stories
+    .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
+    .slice(0, 3);
+}
+
+export function policyRateStory(payload: {
+  observations?: { d?: string; V39079?: { v?: string } }[];
+  seriesDetail?: { V39079?: { label?: string } };
+}, now = Date.now()): RankedStory | null {
+  const rows = (payload.observations ?? [])
+    .map((row) => ({ date: row.d ?? "", value: row.V39079?.v ?? "" }))
+    .filter((row) => row.date && row.value)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (rows.length < 2) return null;
+  const latest = rows.at(-1)!;
+  let changeIndex = -1;
+  for (let i = rows.length - 1; i > 0; i -= 1) {
+    if (rows[i - 1]!.value !== latest.value) {
+      changeIndex = i;
+      break;
+    }
+  }
+  if (changeIndex < 1) return null;
+  const previous = rows[changeIndex - 1]!;
+  const changeDate = rows[changeIndex]!.date;
+  const stamp = Date.parse(`${changeDate}T18:00:00Z`);
+  if (!Number.isFinite(stamp) || now - stamp > 45 * 24 * HOUR) return null;
+  const title = `Bank of Canada policy rate is now ${latest.value} percent, changed from ${previous.value} percent on ${changeDate}`;
+  return {
+    title,
+    url: "https://www.bankofcanada.ca/valet/observations/V39079/json",
+    source: "Bank of Canada",
+    place: "Canada",
+    publishedAt: stamp,
+    summary: `The Bank of Canada's target for the overnight rate moved from ${previous.value} percent to ${latest.value} percent on ${changeDate}.`,
+    scope: "national",
+    tier: "official",
+  };
+}
+
+export function weatherAlerts(items: FeedItem[]) {
+  return items
+    .filter((item) => !/no alerts in effect/i.test(`${item.title} ${item.summary}`))
+    .map((item) => ({
+      title: item.title,
+      summary: item.summary,
+      url: item.url || "https://weather.gc.ca/warnings/report_e.html?bcrm3",
+    }))
+    .slice(0, 3);
 }
 
 async function fetchWeather(config: AppConfig): Promise<WeatherBrief> {
@@ -113,6 +305,7 @@ async function fetchWeather(config: AppConfig): Promise<WeatherBrief> {
     tomorrowSummary: describeWeatherCode(tomorrowCode),
     tomorrowMax: num(daily.temperature_2m_max?.[1]) ?? todayMax,
     tomorrowMin: num(daily.temperature_2m_min?.[1]) ?? todayMin,
+    alerts: [],
   };
 }
 
@@ -122,6 +315,7 @@ export function emptyBrief(error?: string): ContentBrief {
     weather: null,
     news: [],
     events: [],
+    sports: [],
     newsStale: false,
     errors: error ? [error] : [],
   };
@@ -129,11 +323,14 @@ export function emptyBrief(error?: string): ContentBrief {
 
 export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
   const errors: string[] = [];
-  const stories: (Story & { tier: FeedSpec["tier"] })[] = [];
+  const stories: RankedStory[] = [];
   const seen = new Set<string>();
 
-  const [weatherResult, ...feedResults] = await Promise.allSettled([
+  const [weatherResult, alertsResult, driveResult, rateResult, ...feedResults] = await Promise.allSettled([
     fetchWeather(config),
+    fetchText(EC_ALERTS_URL).then((xml) => parseFeedXml(xml)),
+    fetchText(DRIVEBC_URL).then((body) => JSON.parse(body) as { events?: DriveBcEvent[] }),
+    fetchText(BOC_RATE_URL).then((body) => JSON.parse(body) as Parameters<typeof policyRateStory>[0]),
     ...FEEDS.map(async (spec) => {
       const xml = await fetchText(spec.url);
       return { spec, items: parseFeedXml(xml) };
@@ -143,6 +340,52 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
   let weather: WeatherBrief | null = null;
   if (weatherResult.status === "fulfilled") weather = weatherResult.value;
   else errors.push("Weather did not load.");
+
+  if (alertsResult.status === "fulfilled") {
+    const alerts = weatherAlerts(alertsResult.value);
+    if (weather) weather.alerts = alerts;
+    for (const alert of alerts) {
+      const key = alert.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      stories.push({
+        title: alert.title,
+        url: alert.url,
+        source: "Environment Canada",
+        place: "Kelowna",
+        publishedAt: Date.now(),
+        summary: alert.summary,
+        scope: "local",
+        tier: "alerts",
+      });
+    }
+  } else {
+    errors.push("Environment Canada alerts did not load.");
+  }
+
+  if (driveResult.status === "fulfilled") {
+    for (const story of driveBcStories(driveResult.value.events ?? [])) {
+      const key = story.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      stories.push(story);
+    }
+  } else {
+    errors.push("DriveBC did not load.");
+  }
+
+  if (rateResult.status === "fulfilled") {
+    const rate = policyRateStory(rateResult.value);
+    if (rate) {
+      const key = rate.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        stories.push(rate);
+      }
+    }
+  } else {
+    errors.push("Bank of Canada rate did not load.");
+  }
 
   feedResults.forEach((result, index) => {
     const spec = FEEDS[index]!;
@@ -161,44 +404,23 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
         source: spec.source,
         place: spec.place,
         publishedAt: item.publishedAt,
+        summary: item.summary,
+        scope: spec.scope,
         tier: spec.tier,
       });
     }
   });
 
-  const now = Date.now();
-  const fresh = stories.filter((story) => story.publishedAt == null || now - story.publishedAt <= 72 * HOUR);
-  const week = stories.filter((story) => story.publishedAt == null || now - story.publishedAt <= 7 * 24 * HOUR);
-  const pool = fresh.length >= 2 ? fresh : week;
-  const newsStale = fresh.length < 2 && week.length > 0;
+  const selected = selectNews(stories);
+  if (!selected.news.length && !selected.events.length && !weather) errors.push("No local copy loaded.");
 
-  const ranked = pool.slice().sort((a, b) => {
-    const tier = tierRank(a.tier) - tierRank(b.tier);
-    if (tier !== 0) return tier;
-    return (b.publishedAt ?? 0) - (a.publishedAt ?? 0);
-  });
-
-  const toStory = (story: Story & { tier: FeedSpec["tier"] }): Story => ({
-    title: story.title,
-    url: story.url,
-    source: story.source,
-    place: story.place,
-    publishedAt: story.publishedAt,
-  });
-
-  const events = ranked
-    .filter((story) => EVENT_RE.test(story.title))
-    .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
-    .slice(0, 3)
-    .map(toStory);
-
-  const eventKeys = new Set(events.map((event) => event.title));
-  const news = ranked
-    .filter((story) => !eventKeys.has(story.title) && story.tier !== "sports")
-    .slice(0, 3)
-    .map(toStory);
-
-  if (!news.length && !events.length && !weather) errors.push("No local copy loaded.");
-
-  return { fetchedAt: Date.now(), weather, news, events, newsStale, errors };
+  return {
+    fetchedAt: Date.now(),
+    weather,
+    news: selected.news,
+    events: selected.events,
+    sports: selected.sports,
+    newsStale: selected.newsStale,
+    errors,
+  };
 }

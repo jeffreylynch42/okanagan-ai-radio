@@ -6,17 +6,20 @@ import { listTracks, trackExists, type LibraryTrack } from "@/lib/library";
 import { maybeRewrite } from "@/lib/llm";
 import { reviewSubmission } from "@/lib/review";
 import { researchTopic } from "@/lib/research";
+import { chooseTrackIndex, songFamily } from "@/lib/rotation";
 import {
+  nextBanterTheme,
   writeFallbackIntro,
   writeLibraryIntro,
   writeTalk,
+  type BanterTheme,
   type ScriptContext,
 } from "@/lib/script";
 import { availableVoice, estimateSpeechMs, synthesize } from "@/lib/tts";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
 const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 2;
+const VERSION = 3;
 const LISTENER_TTL_MS = 90_000;
 
 type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request";
@@ -61,6 +64,8 @@ class Station {
   private segments: Segment[] = [];
   private rotationIndex = 0;
   private libraryIndex = 0;
+  private recentSongFamilies: string[] = [];
+  private lastBanterTheme: BanterTheme | null = null;
   private jingleIndex = 0;
   private fallbackIndex = 0;
   private requests: ListenerRequest[] = [];
@@ -213,7 +218,7 @@ class Station {
     }
   }
 
-  private async takeSlot(): Promise<
+  private async takeSlot(depth = 0): Promise<
     { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice }
   > {
     const slot = ROTATION[this.rotationIndex % ROTATION.length]!;
@@ -225,16 +230,28 @@ class Station {
       const jingle = await this.takeJingle();
       if (jingle) return { kind: "jingle", choice: jingle };
     }
+    if ((slot === "news" || slot === "events") && depth < ROTATION.length) {
+      const brief = await this.ensureBrief();
+      const items = slot === "news" ? brief.news : brief.events;
+      if (!items.length) return this.takeSlot(depth + 1);
+    }
     return { kind: "talk", topic: slot };
   }
 
   private async takeTrack(): Promise<Choice> {
     const tracks = (await listTracks()).filter((track) => track.role !== "id");
     if (tracks.length) {
+      let cursor = this.libraryIndex;
       for (let attempt = 0; attempt < tracks.length; attempt += 1) {
-        const track = tracks[this.libraryIndex % tracks.length]!;
-        this.libraryIndex += 1;
-        if (await trackExists(track)) return this.libraryChoice(track);
+        const index = chooseTrackIndex(tracks, cursor, this.recentSongFamilies);
+        const track = tracks[index]!;
+        cursor = index + 1;
+        if (await trackExists(track)) {
+          this.libraryIndex = cursor;
+          this.recentSongFamilies.push(songFamily(track.title));
+          this.recentSongFamilies = this.recentSongFamilies.slice(-20);
+          return this.libraryChoice(track);
+        }
       }
     }
     return this.fallbackChoice();
@@ -349,6 +366,7 @@ class Station {
       now: new Date(),
       timeZone: config.timezone,
       brief,
+      lastBanterTheme: this.lastBanterTheme,
     };
     let active: TalkTopic = topic;
     if (topic === "request") {
@@ -376,6 +394,10 @@ class Station {
         url: story.url,
         source: story.source,
       }));
+    }
+    if (active === "banter") {
+      ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
+      this.lastBanterTheme = ctx.banterTheme;
     }
     const draft = writeTalk(active, ctx);
     const rewritten = active === "id" ? { text: draft } : await maybeRewrite(draft);

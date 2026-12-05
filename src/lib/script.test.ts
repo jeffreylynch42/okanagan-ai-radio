@@ -5,6 +5,7 @@ import {
   tempPhrase,
   writeFallbackIntro,
   writeIdScript,
+  writeBanterScript,
   writeLibraryIntro,
   writeNewsScript,
   writeWeatherScript,
@@ -24,6 +25,7 @@ const brief: ContentBrief = {
     },
   ],
   events: [],
+  sports: [],
   weather: {
     tempC: -3.2,
     feelsC: -6,
@@ -72,7 +74,22 @@ describe("scripts", () => {
     assert.doesNotMatch(script, /Rockets won/);
   });
 
-  it("introduces an uploaded song from its metadata", () => {
+  it("names the source and why a news item matters", () => {
+    const script = writeNewsScript(ctx);
+    assert.match(script, /Council approves the new park/);
+    assert.match(script, /Castanet/);
+    assert.doesNotMatch(script, /Rockets won/);
+  });
+
+  it("keeps December banter off summer lake filler", () => {
+    const script = writeBanterScript({ ...ctx, banterTheme: "season" });
+    assert.match(script, /December|winter|Big White|Silver Star/i);
+    assert.doesNotMatch(script, /long evenings in the valley/i);
+    assert.doesNotMatch(script, /the lake is never far/i);
+  });
+
+  it("introduces an uploaded song from its metadata, without adding summer filler", () => {
+
     const script = writeLibraryIntro({
       title: "Lake Light",
       artist: "Jeff Lynch",

@@ -35,3 +35,10 @@ export function clockLabel(iso: string) {
   hour = hour % 12 || 12;
   return `${hour}:${minute} ${suffix}`;
 }
+
+export function season(month: string): "winter" | "spring" | "summer" | "fall" {
+  if (month === "December" || month === "January" || month === "February") return "winter";
+  if (month === "March" || month === "April" || month === "May") return "spring";
+  if (month === "June" || month === "July" || month === "August") return "summer";
+  return "fall";
+}

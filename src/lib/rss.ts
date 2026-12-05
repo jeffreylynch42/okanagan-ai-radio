@@ -57,15 +57,26 @@ function published(value: unknown) {
   return Number.isFinite(stamp) ? stamp : null;
 }
 
+function collectItems(node: unknown): unknown[] {
+  if (!node || typeof node !== "object") return [];
+  const record = node as Record<string, unknown>;
+  if (record.item) return Array.isArray(record.item) ? record.item : [record.item];
+  if (record.entry) return Array.isArray(record.entry) ? record.entry : [record.entry];
+  return [];
+}
+
 function itemsFrom(parsed: unknown): unknown[] {
   if (!parsed || typeof parsed !== "object") return [];
   const root = parsed as Record<string, unknown>;
   const rss = root.rss as Record<string, unknown> | undefined;
-  const channel = (rss?.channel ?? root.channel) as Record<string, unknown> | undefined;
-  if (channel?.item) return Array.isArray(channel.item) ? channel.item : [channel.item];
+  const rdf = (root["rdf:RDF"] ?? root.RDF) as Record<string, unknown> | undefined;
+  const channel = (rss?.channel ?? rdf?.channel ?? root.channel) as Record<string, unknown> | undefined;
+  const fromChannel = collectItems(channel);
+  if (fromChannel.length) return fromChannel;
+  const fromRdf = collectItems(rdf);
+  if (fromRdf.length) return fromRdf;
   const feed = (root.feed ?? root) as Record<string, unknown>;
-  if (feed.entry) return Array.isArray(feed.entry) ? feed.entry : [feed.entry];
-  return [];
+  return collectItems(feed);
 }
 
 export function parseFeedXml(xml: string): FeedItem[] {
@@ -75,14 +86,18 @@ export function parseFeedXml(xml: string): FeedItem[] {
     if (!node || typeof node !== "object") continue;
     const record = node as Record<string, unknown>;
     const title = asText(record.title);
-    const url = asText(record.link) || asText(record.guid);
+    const url =
+      asText(record.link) ||
+      asText(record.guid) ||
+      asText(record["@_rdf:about"]) ||
+      asText(record.id);
     if (!title || title.length < 8) continue;
     const summary = asText(record.description) || asText(record.summary) || asText(record["content:encoded"]);
     items.push({
       title,
       url,
-      publishedAt: published(record.pubDate ?? record.published ?? record.updated),
-      summary: summary.slice(0, 280),
+      publishedAt: published(record.pubDate ?? record.published ?? record.updated ?? record["dc:date"]),
+      summary: summary.slice(0, 400),
     });
   }
   return items;
