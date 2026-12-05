@@ -83,6 +83,8 @@ export async function addTrack(input: {
   credit: string;
   description: string;
   bytes: Buffer;
+  role?: "song" | "id";
+  sourceName?: string;
 }) {
   return lock(async () => {
     const fields = validateTrackFields(input);
@@ -121,6 +123,10 @@ export async function addTrack(input: {
     }
 
     const tracks = await readManifest();
+    if (input.sourceName) {
+      const existing = tracks.find((track) => track.sourceName === input.sourceName);
+      if (existing) return { ok: true as const, track: existing, skipped: true as const };
+    }
     if (tracks.length >= MAX_TRACKS) {
       return { ok: false as const, status: 400, error: `The library is full (${MAX_TRACKS} songs). Delete one first.` };
     }
@@ -136,8 +142,15 @@ export async function addTrack(input: {
       durationMs: Math.round(durationSec * 1000),
       bytes: input.bytes.byteLength,
       createdAt: Date.now(),
+      role: input.role === "id" ? "id" : "song",
+      sourceName: input.sourceName,
     };
-    tracks.push(track);
+    if (track.role === "id") tracks.push(track);
+    else {
+      const firstId = tracks.findIndex((item) => item.role === "id");
+      if (firstId === -1) tracks.push(track);
+      else tracks.splice(firstId, 0, track);
+    }
     await writeManifest(tracks);
     return { ok: true as const, track };
   });

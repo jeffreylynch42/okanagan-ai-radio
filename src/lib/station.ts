@@ -16,7 +16,7 @@ import { availableVoice, estimateSpeechMs, synthesize } from "@/lib/tts";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
 const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 1;
+const VERSION = 2;
 const LISTENER_TTL_MS = 90_000;
 
 type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request";
@@ -61,6 +61,7 @@ class Station {
   private segments: Segment[] = [];
   private rotationIndex = 0;
   private libraryIndex = 0;
+  private jingleIndex = 0;
   private fallbackIndex = 0;
   private requests: ListenerRequest[] = [];
   private recent: ListenerRequest[] = [];
@@ -182,6 +183,13 @@ class Station {
     const start = Math.max(now, this.scheduledUntil());
     const underrun = this.segments.length > 0 && start <= now + 800;
     const slot = await this.takeSlot();
+    if (slot.kind === "jingle") {
+      const segment = this.songSegment(slot.choice, start);
+      segment.topic = "id";
+      this.segments.push(segment);
+      console.log(`[radio] station id "${slot.choice.title}"`);
+      return;
+    }
     if (slot.kind === "music") {
       if (underrun) {
         this.segments.push(this.songSegment(slot.choice, start));
@@ -193,6 +201,7 @@ class Station {
       console.log(`[radio] intro+song "${slot.choice.title}"`);
       return;
     }
+    if (slot.kind !== "talk") return;
     try {
       const talk = await this.talkSegment(slot.topic, start);
       this.segments.push(talk);
@@ -204,17 +213,23 @@ class Station {
     }
   }
 
-  private async takeSlot(): Promise<{ kind: "talk"; topic: TalkTopic } | { kind: "music"; choice: Choice }> {
+  private async takeSlot(): Promise<
+    { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice }
+  > {
     const slot = ROTATION[this.rotationIndex % ROTATION.length]!;
     const queued = this.requests.some((item) => item.status === "queued");
     this.rotationIndex += 1;
     if (queued && slot !== "song" && slot !== "id") return { kind: "talk", topic: "request" };
     if (slot === "song") return { kind: "music", choice: await this.takeTrack() };
+    if (slot === "id") {
+      const jingle = await this.takeJingle();
+      if (jingle) return { kind: "jingle", choice: jingle };
+    }
     return { kind: "talk", topic: slot };
   }
 
   private async takeTrack(): Promise<Choice> {
-    const tracks = await listTracks();
+    const tracks = (await listTracks()).filter((track) => track.role !== "id");
     if (tracks.length) {
       for (let attempt = 0; attempt < tracks.length; attempt += 1) {
         const track = tracks[this.libraryIndex % tracks.length]!;
@@ -223,6 +238,16 @@ class Station {
       }
     }
     return this.fallbackChoice();
+  }
+
+  private async takeJingle(): Promise<Choice | null> {
+    const tracks = (await listTracks()).filter((track) => track.role === "id");
+    for (let attempt = 0; attempt < tracks.length; attempt += 1) {
+      const track = tracks[this.jingleIndex % tracks.length]!;
+      this.jingleIndex += 1;
+      if (await trackExists(track)) return this.libraryChoice(track);
+    }
+    return null;
   }
 
   private libraryChoice(track: LibraryTrack): Choice {

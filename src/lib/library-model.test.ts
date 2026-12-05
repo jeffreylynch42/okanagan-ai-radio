@@ -28,6 +28,15 @@ describe("library model", () => {
     );
   });
 
+  it("does not swap a song with a station id", () => {
+    const tracks = [
+      { id: "song", role: "song" as const },
+      { id: "jingle", role: "id" as const },
+    ];
+    assert.equal(moveTrackOrder(tracks, "song", "down"), null);
+    assert.equal(moveTrackOrder(tracks, "jingle", "up"), null);
+  });
+
   it("recognizes an ID3 header and rejects plain text", () => {
     const mp3 = new Uint8Array(80);
     mp3[0] = 0x49;

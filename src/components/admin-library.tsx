@@ -15,6 +15,7 @@ type Track = {
   durationMs: number;
   bytes: number;
   createdAt: number;
+  role?: "song" | "id";
 };
 
 function clockMs(ms: number) {
@@ -38,6 +39,7 @@ export function AdminLibrary() {
   const [credit, setCredit] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [stationId, setStationId] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -106,6 +108,7 @@ export function AdminLibrary() {
     body.set("artist", artist);
     body.set("credit", credit);
     body.set("description", description);
+    body.set("role", stationId ? "id" : "song");
     setBusy(true);
     const response = await fetch("/api/admin/tracks", { method: "POST", body });
     const payload = (await response.json().catch(() => ({}))) as { error?: string };
@@ -119,6 +122,7 @@ export function AdminLibrary() {
     setCredit("");
     setDescription("");
     setFile(null);
+    setStationId(false);
     await loadTracks();
   }
 
@@ -226,72 +230,125 @@ export function AdminLibrary() {
               />
               <span className="mt-1 block text-xs text-muted-foreground">{description.length}/280</span>
             </label>
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={stationId}
+                onChange={(event) => setStationId(event.target.checked)}
+              />
+              <span>Station ID. Play this between segments, not as a regular song.</span>
+            </label>
             {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
             <Button type="submit" disabled={busy}>
-              {busy ? "Uploading…" : "Add to the rotation"}
+              {busy ? "Uploading…" : stationId ? "Save station ID" : "Add to the rotation"}
             </Button>
           </form>
 
-          <div className="flex items-baseline justify-between">
-            <h2 className="font-display text-2xl">Rotation</h2>
-            <p className="text-xs text-muted-foreground">
-              {tracks.length} song{tracks.length === 1 ? "" : "s"} · {sizeLabel(totalBytes)}
-            </p>
-          </div>
-          {tracks.length === 0 ? (
-            <p className="station-card p-5 text-sm text-muted-foreground">
-              No songs yet. The station is playing royalty-free beds until you upload one.
-            </p>
-          ) : (
-            <ol className="space-y-3">
-              {tracks.map((track, index) => (
-                <li key={track.id} className="station-card space-y-2 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-xs text-primary">
-                        {index + 1} · {clockMs(track.durationMs)} · {sizeLabel(track.bytes)}
-                      </p>
-                      <h3 className="font-display text-xl">{track.title}</h3>
-                      {track.artist ? <p className="text-sm text-muted-foreground">{track.artist}</p> : null}
-                    </div>
-                    <div className="flex gap-1">
-                      <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => void move(track.id, "up")}>
-                        Up
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={index === tracks.length - 1}
-                        onClick={() => void move(track.id, "down")}
-                      >
-                        Down
-                      </Button>
-                    </div>
-                  </div>
-                  {track.credit ? <p className="text-sm text-primary">{track.credit}</p> : null}
-                  {track.description ? <p className="text-sm text-foreground/90">{track.description}</p> : null}
-                  <audio controls preload="metadata" src={`/api/library/${track.id}`} className="w-full" />
-                  {confirmId === track.id ? (
-                    <div className="flex gap-2">
-                      <Button type="button" variant="destructive" size="sm" onClick={() => void remove(track.id)}>
-                        Delete this song
-                      </Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmId(null)}>
-                        Keep it
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmId(track.id)}>
-                      Delete
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
+          <TrackGroup
+            title="Rotation"
+            empty="No songs yet. The station plays royalty-free beds until you upload one."
+            tracks={tracks.filter((track) => track.role !== "id")}
+            totalBytes={totalBytes}
+            confirmId={confirmId}
+            setConfirmId={setConfirmId}
+            move={move}
+            remove={remove}
+          />
+          <TrackGroup
+            title="Station IDs"
+            empty="No station theme yet. The host speaks a short ID instead."
+            tracks={tracks.filter((track) => track.role === "id")}
+            confirmId={confirmId}
+            setConfirmId={setConfirmId}
+            move={move}
+            remove={remove}
+          />
         </>
       ) : null}
     </div>
+  );
+}
+
+function TrackGroup({
+  title,
+  empty,
+  tracks,
+  totalBytes,
+  confirmId,
+  setConfirmId,
+  move,
+  remove,
+}: {
+  title: string;
+  empty: string;
+  tracks: Track[];
+  totalBytes?: number;
+  confirmId: string | null;
+  setConfirmId: (id: string | null) => void;
+  move: (id: string, direction: "up" | "down") => Promise<void>;
+  remove: (id: string) => Promise<void>;
+}) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-2xl">{title}</h2>
+        <p className="text-xs text-muted-foreground">
+          {tracks.length} {title === "Station IDs" ? "theme" : "song"}
+          {tracks.length === 1 ? "" : "s"}
+          {totalBytes != null ? ` · ${sizeLabel(totalBytes)}` : ""}
+        </p>
+      </div>
+      {tracks.length === 0 ? (
+        <p className="station-card p-5 text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <ol className="space-y-3">
+          {tracks.map((track, index) => (
+            <li key={track.id} className="station-card space-y-2 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs text-primary">
+                    {index + 1} · {clockMs(track.durationMs)} · {sizeLabel(track.bytes)}
+                  </p>
+                  <h3 className="font-display text-xl">{track.title}</h3>
+                  {track.artist ? <p className="text-sm text-muted-foreground">{track.artist}</p> : null}
+                </div>
+                <div className="flex gap-1">
+                  <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => void move(track.id, "up")}>
+                    Up
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={index === tracks.length - 1}
+                    onClick={() => void move(track.id, "down")}
+                  >
+                    Down
+                  </Button>
+                </div>
+              </div>
+              {track.credit ? <p className="text-sm text-primary">{track.credit}</p> : null}
+              {track.description ? <p className="text-sm text-foreground/90">{track.description}</p> : null}
+              <audio controls preload="metadata" src={`/api/library/${track.id}`} className="w-full" />
+              {confirmId === track.id ? (
+                <div className="flex gap-2">
+                  <Button type="button" variant="destructive" size="sm" onClick={() => void remove(track.id)}>
+                    Delete this song
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmId(null)}>
+                    Keep it
+                  </Button>
+                </div>
+              ) : (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmId(track.id)}>
+                  Delete
+                </Button>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
   );
 }

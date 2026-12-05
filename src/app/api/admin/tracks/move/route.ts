@@ -20,6 +20,7 @@ export async function POST(request: NextRequest) {
       durationMs: track.durationMs,
       bytes: track.bytes,
       createdAt: track.createdAt,
+      role: track.role === "id" ? "id" : "song",
     })),
   });
 }

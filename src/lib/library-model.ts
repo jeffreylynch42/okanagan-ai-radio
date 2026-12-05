@@ -1,3 +1,5 @@
+export type LibraryRole = "song" | "id";
+
 export type LibraryTrack = {
   id: string;
   title: string;
@@ -8,7 +10,15 @@ export type LibraryTrack = {
   durationMs: number;
   bytes: number;
   createdAt: number;
+  /** Station IDs play between segments. Everything else is a song. */
+  role?: LibraryRole;
+  /** Original filename, used so a seed can be run twice without duplicating. */
+  sourceName?: string;
 };
+
+export function trackRole(track: { role?: string }): LibraryRole {
+  return track.role === "id" ? "id" : "song";
+}
 
 export const MAX_TRACK_BYTES = 20 * 1024 * 1024;
 export const MAX_TRACKS = 80;
@@ -49,7 +59,7 @@ export function looksLikeMp3(bytes: Uint8Array) {
   return bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
 }
 
-export function moveTrackOrder<T extends { id: string }>(
+export function moveTrackOrder<T extends { id: string; role?: string }>(
   tracks: T[],
   id: string,
   direction: "up" | "down",
@@ -58,6 +68,7 @@ export function moveTrackOrder<T extends { id: string }>(
   if (index < 0) return null;
   const nextIndex = direction === "up" ? index - 1 : index + 1;
   if (nextIndex < 0 || nextIndex >= tracks.length) return null;
+  if (trackRole(tracks[index]!) !== trackRole(tracks[nextIndex]!)) return null;
   const copy = tracks.slice();
   const [item] = copy.splice(index, 1);
   copy.splice(nextIndex, 0, item!);

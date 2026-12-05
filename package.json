@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0",
     "lint": "eslint",
-    "test": "tsx --test src/lib/*.test.ts"
+    "test": "tsx --test src/lib/*.test.ts",
+    "seed:library": "tsx scripts/seed-library.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.1",

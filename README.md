@@ -36,6 +36,30 @@ Each upload has:
 
 You can move songs up or down and delete them. The station plays the list in that order, then loops. Before each song the host speaks the title, artist, description, and credit. Those intros use your words. They are not rewritten, so a description is what listeners hear.
 
+A track marked **Station ID** is not in that rotation. The two "Okanagan Radio" themes play there, about once every four songs, in place of the spoken station ID. Versions alternate.
+
+### Jeff's first ten songs
+
+These MP3s are Jeff's, made on his paid Suno plan. They are about 38 MB, so they are **not in git**. They live only in the library directory (`data/library` locally, or `LIBRARY_DIR` on a host).
+
+| Song | Versions | What the host says |
+| --- | --- | --- |
+| Lake Okanagan Summer | v1, v2 | Upbeat summer folk-pop about boat days and sunsets on Lake Okanagan. |
+| Ogopogo, There You Go | v1, v2 | Playful rockabilly and surf rock about the legendary lake monster. |
+| Vineyard Road | v1, v2 | Mellow country, driving the West Kelowna and Naramata Bench wineries at golden hour. |
+| Big White Morning | v1, v2 | Energetic indie rock about a powder day at Big White. |
+| Okanagan Radio | v1, v2 | Station theme, about a minute. Plays between segments, not as a regular song. |
+
+Every one is credited on air as "Original song made with Suno for Okanagan Radio." The artist field is Jeff Lynch.
+
+To load them on another machine, unzip both batches into one folder and run:
+
+```bash
+npm run seed:library -- /path/to/that/folder
+```
+
+The script matches the filenames above and skips a file it has already imported. Run it again after a deploy only if that disk is empty. On Render, copy the MP3s onto the persistent disk first (the disk is not available during the build), then run the seed from a shell on the service, or upload the same files through `/admin`.
+
 Upload only music you have the right to play for this group. The app cannot check Suno's terms. Confirm the current licence on your Suno plan before you rely on it.
 
 ### Where the files live

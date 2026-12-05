@@ -531,7 +531,9 @@ function SongCard({ segment, libraryCount }: { segment: PublicSegment; libraryCo
       {track.artist ? <p className="text-sm text-muted-foreground">{track.artist}</p> : null}
       {track.description ? <p className="text-sm leading-relaxed text-foreground/90">{track.description}</p> : null}
       {track.credit ? <p className="text-sm text-primary">{track.credit}</p> : null}
-      {track.origin === "fallback" ? (
+      {segment.topic === "id" ? (
+        <p className="text-sm text-muted-foreground">Station theme, between the songs.</p>
+      ) : track.origin === "fallback" ? (
         <p className="text-sm text-muted-foreground">
           Royalty-free fallback{libraryCount === 0 ? " because the song library is empty" : ""}.{" "}
           <a className="underline" href={track.licenseUrl}>

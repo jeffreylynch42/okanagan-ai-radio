@@ -11,6 +11,7 @@ function publicTrack(track: Awaited<ReturnType<typeof listTracks>>[number]) {
     durationMs: track.durationMs,
     bytes: track.bytes,
     createdAt: track.createdAt,
+    role: track.role === "id" ? "id" : "song",
   };
 }
 
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
     credit: String(form.get("credit") ?? ""),
     description: String(form.get("description") ?? ""),
     bytes,
+    role: form.get("role") === "id" ? "id" : "song",
   });
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
   return NextResponse.json({ track: publicTrack(result.track) }, { status: 201 });
