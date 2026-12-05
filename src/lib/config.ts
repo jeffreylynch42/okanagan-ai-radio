@@ -28,7 +28,11 @@ function num(value: string | undefined, fallback: number) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+// On-air DJ name. Override with the HOST_NAME env var.
+export const HOST_NAME = "Lakeshore Luke";
+
 export function loadConfig(): AppConfig {
+  const hostName = process.env.HOST_NAME?.trim() || HOST_NAME;
   const llmKey = process.env.LLM_API_KEY?.trim() ?? "";
   const llmBase = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const ttsBase = (process.env.TTS_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
@@ -41,7 +45,7 @@ export function loadConfig(): AppConfig {
 
   return {
     stationName: process.env.STATION_NAME?.trim() || "Okanagan AI Radio",
-    hostName: process.env.HOST_NAME?.trim() || "Riley",
+    hostName,
     city: process.env.STATION_CITY?.trim() || "Kelowna",
     region: process.env.STATION_REGION?.trim() || "the Okanagan",
     latitude: num(process.env.STATION_LAT, 49.888),
@@ -55,7 +59,7 @@ export function loadConfig(): AppConfig {
     ttsApiKey: ttsKey,
     ttsBaseUrl: ttsBase,
     ...ttsChoice(),
-    ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || DEFAULT_TTS_INSTRUCTIONS,
+    ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || ttsInstructionsFor(hostName),
     libraryDir: process.env.LIBRARY_DIR?.trim() || "",
     contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 15)) * 60_000,
     requestLimitPerHour: Math.max(1, num(process.env.REQUEST_LIMIT_PER_HOUR, 6)),
@@ -63,9 +67,13 @@ export function loadConfig(): AppConfig {
   };
 }
 
-// Warm country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
-export const DEFAULT_TTS_INSTRUCTIONS =
-  "You are Riley, an upbeat, warm country radio DJ on Okanagan Radio in Kelowna. Confident, natural pacing, a slight smile in the voice, like a live local morning host. Canadian English. Not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.";
+// Classic country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+// Default voice is "ash": clear and warm. Override with TTS_VOICE if a different read is preferred.
+export function ttsInstructionsFor(hostName: string) {
+  return `You are ${hostName}, an upbeat, warm, classic North American country-radio DJ on Okanagan Radio in Kelowna. Bright energy and a real smile in the voice. Confident, punchy delivery with natural pacing, like a live local morning-drive host. Lean into the station name and song titles. Canadian English. Not shouty, not cheesy, not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.`;
+}
+
+export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);
 
 function ttsChoice() {
   const model = process.env.TTS_MODEL?.trim() || "gpt-4o-mini-tts";

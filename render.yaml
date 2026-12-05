@@ -24,7 +24,7 @@ services:
       - key: STATION_NAME
         value: Okanagan AI Radio
       - key: HOST_NAME
-        value: Riley
+        value: Lakeshore Luke
       - key: STATION_CITY
         value: Kelowna
       - key: STATION_REGION

@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ContentBrief } from "./types";
+import { HOST_NAME } from "./config";
 import {
   firstSentence,
+  hostCreditPhrases,
+  mentionsHost,
+  shouldMentionHost,
+  stationOpen,
   tempPhrase,
   writeFallbackIntro,
   writeIdScript,
@@ -53,7 +58,7 @@ const brief: ContentBrief = {
 
 const ctx = {
   stationName: "Okanagan AI Radio",
-  hostName: "Riley",
+  hostName: HOST_NAME,
   city: "Kelowna",
   region: "the Okanagan",
   now: new Date("2026-12-05T03:00:00Z"),
@@ -63,7 +68,7 @@ const ctx = {
 
 describe("scripts", () => {
   it("says good evening in Kelowna", () => {
-    assert.match(writeIdScript(ctx), /Okanagan Radio/);
+    assert.match(writeIdScript(ctx), /You're locked in to Okanagan Radio/);
     assert.match(writeIdScript(ctx), /evening|night/);
     assert.doesNotMatch(writeIdScript(ctx), /friends-only internet station/);
   });
@@ -71,6 +76,8 @@ describe("scripts", () => {
   it("speaks the weather we actually have", () => {
     assert.equal(tempPhrase(-3.2), "minus 3 degrees");
     const script = writeWeatherScript(ctx);
+    assert.match(script, /You're locked in to Okanagan Radio/);
+    assert.match(script, /Right now in Kelowna/);
     assert.match(script, /minus 3 degrees/);
     assert.match(script, /snow/);
     assert.doesNotMatch(script, /sunny/);
@@ -104,7 +111,8 @@ describe("scripts", () => {
       description: "A slow one about Knox Mountain after dark. Original song made with Suno by Jeff Lynch.",
     });
     assert.match(script, /Lake Light/);
-    assert.match(script, /Okanagan Radio/);
+    assert.match(script, /You're locked in to Okanagan Radio/);
+    assert.match(script, /Up next: Lake Light/);
     assert.match(script, /Knox Mountain/);
     assert.doesNotMatch(script, /Jeff Lynch|Suno|made with|original song/i);
     assert.doesNotMatch(script, /royalty-free/);
@@ -184,3 +192,45 @@ describe("firstSentence", () => {
     );
   });
 });
+
+describe("host credits", () => {
+  it("uses the DJ name on some IDs and skip it when the last break already named him", () => {
+    assert.equal(HOST_NAME, "Lakeshore Luke");
+    assert.equal(shouldMentionHost(false, "id"), true);
+    assert.equal(shouldMentionHost(false, "update"), true);
+    assert.equal(shouldMentionHost(false, "banter"), true);
+    assert.equal(shouldMentionHost(false, "weather"), true);
+    assert.equal(shouldMentionHost(true, "id"), false);
+    assert.equal(shouldMentionHost(false, "news"), false);
+    assert.equal(shouldMentionHost(false, "events"), false);
+    assert.equal(shouldMentionHost(false, "request"), false);
+
+    const unnamed = writeIdScript(ctx);
+    assert.match(unnamed, /You're locked in to Okanagan Radio/);
+    assert.equal(mentionsHost(unnamed, HOST_NAME), false);
+
+    const named = writeIdScript({ ...ctx, mentionHost: true, hostPhraseIndex: 0 });
+    assert.match(named, /Lakeshore Luke here on Okanagan Radio/);
+    assert.equal(mentionsHost(named, HOST_NAME), true);
+    assert.doesNotMatch(named, /I'm Lakeshore Luke\. I'm Lakeshore Luke/);
+  });
+
+  it("rotates host credits so the same line does not play every time", () => {
+    const phrases = hostCreditPhrases(HOST_NAME);
+    assert.ok(phrases.includes("Lakeshore Luke here on Okanagan Radio."));
+    const opens = [0, 1, 2].map((hostPhraseIndex) => stationOpen({ hostName: HOST_NAME, mentionHost: true, hostPhraseIndex }));
+    assert.equal(new Set(opens).size, 3);
+    assert.ok(opens.every((line) => mentionsHost(line, HOST_NAME)));
+    assert.equal(stationOpen({ hostName: HOST_NAME }), "You're locked in to Okanagan Radio.");
+  });
+
+  it("keeps song intros and unnamed weather breaks free of the DJ name", () => {
+    const intro = writeLibraryIntro({ title: "Lake Light", description: "A slow one about Knox Mountain after dark." });
+    assert.equal(mentionsHost(intro, HOST_NAME), false);
+    assert.equal(mentionsHost(writeWeatherScript(ctx), HOST_NAME), false);
+    assert.equal(mentionsHost(writeBanterScript({ ...ctx, banterTheme: "season" }), HOST_NAME), false);
+    const weather = writeWeatherScript({ ...ctx, mentionHost: true, hostPhraseIndex: 0 });
+    assert.match(weather, /Lakeshore Luke here on Okanagan Radio/);
+  });
+});
+

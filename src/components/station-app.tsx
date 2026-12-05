@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { HOST_NAME } from "@/lib/config";
 import type { PublicSegment, PublicState } from "@/lib/types";
 import { CastButton, endCastSession } from "@/components/cast-button";
 import { SongVote } from "@/components/song-vote";
@@ -816,7 +817,7 @@ export function StationApp() {
           <Input
             value={requestText}
             onChange={(event) => setRequestText(event.target.value)}
-            placeholder="What should Riley talk about?"
+            placeholder={`What should ${state?.hostName || HOST_NAME} talk about?`}
             aria-label="Request"
             maxLength={180}
             disabled={gate !== "open"}

@@ -12,7 +12,9 @@ import { researchTopic } from "@/lib/research";
 import { emptyBag, songFamily, takeFromBag, type TrackBag } from "@/lib/rotation";
 import {
   cleanDescription,
+  mentionsHost,
   nextBanterTheme,
+  shouldMentionHost,
   writeFallbackIntro,
   writeLibraryIntro,
   writeRequestScript,
@@ -100,6 +102,8 @@ class Station {
   private persistChain: Promise<void> = Promise.resolve();
   private recentSongFamilies: string[] = [];
   private lastBanterTheme: BanterTheme | null = null;
+  private lastHostMentioned = false;
+  private hostPhraseIndex = 0;
   private jingleIndex = 0;
   private fallbackIndex = 0;
   private aired: AiredLog = loadAired();
@@ -608,6 +612,9 @@ class Station {
       active = "update";
       ctx.request = undefined;
     }
+    ctx.mentionHost = shouldMentionHost(this.lastHostMentioned, active);
+    ctx.hostPhraseIndex = this.hostPhraseIndex;
+    this.hostPhraseIndex += 1;
     let draft: string;
     let title = config.stationName;
     if (active === "update") {
@@ -620,6 +627,7 @@ class Station {
         now: ctx.now,
         timeZone: config.timezone,
         hostName: config.hostName,
+        mentionHost: ctx.mentionHost,
       });
       draft = pick.script;
       title = pick.title;
@@ -667,6 +675,7 @@ class Station {
       title = titles[active];
     }
     const rewritten = active === "id" || active === "update" ? { text: draft } : await maybeRewrite(draft);
+    this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
     const spoken = await this.speak(rewritten.text);
     if (request) {
       const queued = this.requests.find((item) => item.id === request.id);
