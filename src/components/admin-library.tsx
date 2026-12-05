@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { AdminCallins } from "@/components/admin-callins";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -186,6 +187,7 @@ export function AdminLibrary() {
 
       {phase === "ready" ? (
         <>
+          <AdminCallins />
           <form onSubmit={onUpload} className="station-card space-y-3 p-5">
             <h2 className="font-display text-2xl">Upload an MP3</h2>
             <label className="block text-sm">

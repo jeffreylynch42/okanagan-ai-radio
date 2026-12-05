@@ -2,6 +2,8 @@ import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import { rename, writeFile } from "fs/promises";
 import path from "path";
+import { callinFile, markCallinAired, nextApprovedCallin } from "@/lib/callin";
+import { callinIntro, callinThanks, type CallinEntry } from "@/lib/callin-model";
 import { loadConfig } from "@/lib/config";
 import { emptyBrief, fetchBrief } from "@/lib/content";
 import { FALLBACK_TRACKS, fallbackCredits, type FallbackTrack } from "@/lib/fallback-music";
@@ -399,6 +401,10 @@ class Station {
       console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
       return;
     }
+    if (slot.kind === "callin") {
+      await this.airCallin(slot.callin, Math.max(base, now));
+      return;
+    }
     if (slot.kind !== "talk") return;
     if (base + SKIPPED_TALK_MS <= now) {
       this.segments.push(this.skippedSegment(slot.topic, slot.topic, base, SKIPPED_TALK_MS));
@@ -413,6 +419,59 @@ class Station {
       console.error("[radio] talk failed", error);
       const choice = this.fallbackChoice();
       this.segments.push(this.rememberSong(choice, start));
+    }
+  }
+
+  private async callinWanted() {
+    const now = Date.now();
+    return (this.scheduledUntil() || now) + SKIPPED_TALK_MS > now;
+  }
+
+  // Host intro, the caller's message, a host thank-you: three ordinary segments on the shared
+  // timeline, so every listener hears them together and each one starts on its own clip.
+  private async airCallin(callin: CallinEntry, start: number) {
+    const file = callinFile(callin.id);
+    if (!file || !existsSync(file)) return;
+    const hostName = loadConfig().hostName;
+    const label = callin.name ? `Caller: ${callin.name}` : "Caller on the line";
+    const talk = async (script: string, at: number): Promise<Segment> => {
+      const spoken = await this.speak(script);
+      return {
+        id: randomUUID(),
+        kind: "talk",
+        topic: "callin",
+        title: label,
+        script,
+        audioUrl: spoken.audioUrl,
+        startTime: at,
+        durationMs: spoken.durationMs,
+        track: null,
+        stories: [],
+        request: null,
+      };
+    };
+    try {
+      const intro = await talk(callinIntro(callin.name, callin.id), start);
+      const message: Segment = {
+        id: randomUUID(),
+        kind: "talk",
+        topic: "callin",
+        title: label,
+        script: callin.name ? `A message from ${callin.name}` : "A message from a listener",
+        audioUrl: `/api/callin/audio/${callin.id}`,
+        startTime: intro.startTime + intro.durationMs,
+        durationMs: callin.durationMs + 250,
+        track: null,
+        stories: [],
+        request: null,
+      };
+      const thanks = await talk(callinThanks(callin.name, callin.id, hostName), message.startTime + message.durationMs);
+      this.segments.push(intro, message, thanks);
+      await markCallinAired(callin.id);
+      console.log(`[radio] call-in ${callin.id} (${Math.round(callin.durationMs / 1000)}s)`);
+    } catch (error) {
+      console.error("[radio] call-in failed", error);
+      this.segments.push(this.rememberSong(this.fallbackChoice(), start));
     }
   }
 
@@ -434,11 +493,16 @@ class Station {
   }
 
   private async takeSlot(depth = 0, catching = false): Promise<
-    { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice }
+    { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice } | { kind: "callin"; callin: CallinEntry }
   > {
     const slot = ROTATION[this.rotationIndex % ROTATION.length]!;
     const queued = this.requests.some((item) => item.status === "queued");
     this.rotationIndex += 1;
+    // An approved call-in takes the next host break, unless the break would air unheard.
+    if (slot !== "song" && slot !== "id" && !catching && (await this.callinWanted())) {
+      const callin = await nextApprovedCallin();
+      if (callin) return { kind: "callin", callin };
+    }
     if (queued && slot !== "song" && slot !== "id") return { kind: "talk", topic: "request" };
     if (slot === "song") return { kind: "music", choice: await this.takeTrack() };
     if (slot === "id") {
@@ -827,6 +891,10 @@ export async function resolveAudioUrl(audioUrl: string): Promise<string | null> 
     const id = clean.slice("/api/library/".length);
     const track = (await listTracks()).find((item) => item.id === id);
     const file = track ? trackFilePath(track) : null;
+    return file && existsSync(file) ? file : null;
+  }
+  if (clean.startsWith("/api/callin/audio/")) {
+    const file = callinFile(clean.slice("/api/callin/audio/".length));
     return file && existsSync(file) ? file : null;
   }
   if (clean.startsWith("/api/media/")) {

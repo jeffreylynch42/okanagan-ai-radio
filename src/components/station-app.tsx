@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { PublicSegment, PublicState } from "@/lib/types";
+import { CallIn } from "@/components/call-in";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -21,6 +22,8 @@ function topicLabel(topic: string) {
       return "Song";
     case "request":
       return "Listener request";
+    case "callin":
+      return "Caller on the line";
     case "banter":
       return "From the booth";
     case "id":
@@ -184,6 +187,23 @@ export function StationApp() {
   const liveNowMs = () => Date.now() + skewRef.current;
   const segmentAt = (t: number) =>
     knownRef.current.find((segment) => segment.startTime <= t && t < segment.startTime + segment.durationMs) ?? null;
+
+  // The call-in recorder asks for quiet while the mic is open. Muting (not pausing) keeps
+  // the live timeline running; anything the phone paused for the mic is resumed after.
+  const ducked = useRef<HTMLAudioElement[]>([]);
+  const duckRadio = useCallback((on: boolean) => {
+    const all = [streamAudio.current, audioA.current, audioB.current].filter((el): el is HTMLAudioElement => Boolean(el));
+    if (on) {
+      ducked.current = all.filter((el) => !el.paused);
+      all.forEach((el) => (el.muted = true));
+      return;
+    }
+    all.forEach((el) => (el.muted = false));
+    ducked.current.forEach((el) => {
+      if (el.paused) void el.play().catch(() => undefined);
+    });
+    ducked.current = [];
+  }, []);
 
   const blocked = useCallback(() => {
     joinedRef.current = false;
@@ -785,6 +805,8 @@ export function StationApp() {
           {requestError ? <p className="text-sm text-destructive">{requestError}</p> : null}
           {requestNote ? <p className="text-sm text-primary">{requestNote}</p> : null}
         </form>
+
+        <CallIn disabled={gate !== "open"} onRecordingChange={duckRadio} />
 
         <div className="station-card p-5">
           <h2 className="font-display text-2xl">Request line</h2>
