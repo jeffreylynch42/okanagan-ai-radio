@@ -63,7 +63,7 @@ const ctx = {
 
 describe("scripts", () => {
   it("says good evening in Kelowna", () => {
-    assert.match(writeIdScript(ctx), /Okanagan Radio/);
+    assert.match(writeIdScript(ctx), /You're locked in to Okanagan Radio/);
     assert.match(writeIdScript(ctx), /evening|night/);
     assert.doesNotMatch(writeIdScript(ctx), /friends-only internet station/);
   });
@@ -71,6 +71,8 @@ describe("scripts", () => {
   it("speaks the weather we actually have", () => {
     assert.equal(tempPhrase(-3.2), "minus 3 degrees");
     const script = writeWeatherScript(ctx);
+    assert.match(script, /You're locked in to Okanagan Radio/);
+    assert.match(script, /Right now in Kelowna/);
     assert.match(script, /minus 3 degrees/);
     assert.match(script, /snow/);
     assert.doesNotMatch(script, /sunny/);
@@ -104,7 +106,8 @@ describe("scripts", () => {
       description: "A slow one about Knox Mountain after dark. Original song made with Suno by Jeff Lynch.",
     });
     assert.match(script, /Lake Light/);
-    assert.match(script, /Okanagan Radio/);
+    assert.match(script, /You're locked in to Okanagan Radio/);
+    assert.match(script, /Up next: Lake Light/);
     assert.match(script, /Knox Mountain/);
     assert.doesNotMatch(script, /Jeff Lynch|Suno|made with|original song/i);
     assert.doesNotMatch(script, /royalty-free/);

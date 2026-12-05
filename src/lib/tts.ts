@@ -60,7 +60,7 @@ async function durationMs(file: string) {
   return Math.round(seconds * 1000);
 }
 
-type CloudVoice = { model: string; voice: string; instructions: string };
+type CloudVoice = { model: string; voice: string; instructions: string; speed?: number };
 
 async function synthesizeCloud(text: string, target: string, voice: CloudVoice) {
   const config = loadConfig();
@@ -71,6 +71,7 @@ async function synthesizeCloud(text: string, target: string, voice: CloudVoice) 
     response_format: "mp3",
   };
   if (voice.instructions && !voice.model.startsWith("tts-1")) payload.instructions = voice.instructions;
+  if (voice.speed && voice.speed !== 1) payload.speed = voice.speed;
   const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
     method: "POST",
     headers: {
@@ -141,9 +142,9 @@ async function synthesizeEspeak(text: string, mp3: string, wav: string) {
   return wav;
 }
 
-function cacheKey(engine: string, model: string, voice: string, instructions: string, text: string) {
+function cacheKey(engine: string, model: string, voice: string, instructions: string, text: string, speed = 1) {
   return createHash("sha256")
-    .update(`${engine}\n${voice}\n${model}\n${instructions}\npad${TTS_LEAD_IN_MS}\n${text}`)
+    .update(`${engine}\n${voice}\n${model}\n${instructions}\nspeed${speed}\npad${TTS_LEAD_IN_MS}\n${text}`)
     .digest("hex")
     .slice(0, 24);
 }
@@ -165,13 +166,14 @@ async function cached(
   return null;
 }
 
-function primaryVoice() {
+function primaryVoice(): CloudVoice {
   const config = loadConfig();
   return { model: config.ttsModel, voice: config.ttsVoice, instructions: config.ttsInstructions };
 }
 
 function fallbackVoice(): CloudVoice {
-  return { model: "tts-1", voice: "onyx", instructions: "" };
+  // tts-1 ignores instructions; a slight speed bump keeps the fallback from dragging.
+  return { model: "tts-1", voice: "onyx", instructions: "", speed: 1.08 };
 }
 
 export async function synthesize(text: string): Promise<SynthResult | null> {
@@ -182,7 +184,7 @@ export async function synthesize(text: string): Promise<SynthResult | null> {
     const tries = [primaryVoice()];
     if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
     for (const voice of tries) {
-      const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean);
+      const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
       const hit = await cached(hash, "cloud").catch(() => null);
       if (hit) return hit;
       try {

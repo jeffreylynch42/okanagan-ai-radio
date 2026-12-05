@@ -63,9 +63,10 @@ export function loadConfig(): AppConfig {
   };
 }
 
-// Warm country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+// Classic country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+// Default voice is "ash": clear and warm. Override with TTS_VOICE if a different read is preferred.
 export const DEFAULT_TTS_INSTRUCTIONS =
-  "You are Riley, an upbeat, warm country radio DJ on Okanagan Radio in Kelowna. Confident, natural pacing, a slight smile in the voice, like a live local morning host. Canadian English. Not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.";
+  "You are Riley, an upbeat, warm, classic North American country-radio DJ on Okanagan Radio in Kelowna. Bright energy and a real smile in the voice. Confident, punchy delivery with natural pacing, like a live local morning-drive host. Lean into the station name and song titles. Canadian English. Not shouty, not cheesy, not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.";
 
 function ttsChoice() {
   const model = process.env.TTS_MODEL?.trim() || "gpt-4o-mini-tts";
