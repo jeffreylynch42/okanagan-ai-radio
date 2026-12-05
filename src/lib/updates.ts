@@ -1,7 +1,7 @@
 import { isFresh, isFreshStory, storyFingerprint, storyId, type AiredItem, type AiredMark } from "@/lib/aired";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
-import { firstSentence, hasFluff, ON_AIR_NAME, spoken, spokenConditions, tempPhrase } from "@/lib/script";
+import { firstSentence, hasFluff, hostCreditPhrases, ON_AIR_NAME, spoken, spokenConditions, stationLockIn, tempPhrase } from "@/lib/script";
 
 export const UPDATE_CATEGORIES = ["roads", "weather", "local", "events", "wider"] as const;
 export type UpdateCategory = (typeof UPDATE_CATEGORIES)[number] | "backsell";
@@ -32,16 +32,21 @@ export function weatherFingerprint(place: string, weather: WeatherBrief) {
   return `${place.toLowerCase()} ${weather.summary} ${bucket} ${alert}`.replace(/\s+/g, " ").trim();
 }
 
-function opener(phraseIndex: number, now: Date, timeZone: string, hostName: string) {
+function opener(phraseIndex: number, now: Date, timeZone: string, hostName: string, mentionHost?: boolean) {
   const clock = spokenClock(now, timeZone);
-  const options = [
+  const named = [
+    ...hostCreditPhrases(hostName),
+    `${clock} in Kelowna. ${hostName} here on ${ON_AIR_NAME}.`,
+  ];
+  const plain = [
     `${ON_AIR_NAME}.`,
     `${clock} in Kelowna. ${ON_AIR_NAME}.`,
     `You're with ${ON_AIR_NAME}.`,
-    `${ON_AIR_NAME}, I'm ${hostName}.`,
     `A quick one from ${ON_AIR_NAME}.`,
     `${clock}. ${ON_AIR_NAME}.`,
+    stationLockIn(),
   ];
+  const options = mentionHost ? named : plain;
   return options[phraseIndex % options.length]!;
 }
 
@@ -91,12 +96,13 @@ export function pickUpdate(input: {
   now: Date;
   timeZone: string;
   hostName: string;
+  mentionHost?: boolean;
 }): UpdatePick {
   const now = input.now.getTime();
   const start = nextCategory(input.lastCategory);
   const startIndex = UPDATE_CATEGORIES.indexOf(start as (typeof UPDATE_CATEGORIES)[number]);
   const order = UPDATE_CATEGORIES.map((_, step) => UPDATE_CATEGORIES[(startIndex + step) % UPDATE_CATEGORIES.length]!);
-  const hello = opener(input.phraseIndex, input.now, input.timeZone, input.hostName);
+  const hello = opener(input.phraseIndex, input.now, input.timeZone, input.hostName, input.mentionHost);
 
   const tryCategory = (category: (typeof UPDATE_CATEGORIES)[number]) => {
     const picked = pickInCategory(category, input.brief, input.aired, now);

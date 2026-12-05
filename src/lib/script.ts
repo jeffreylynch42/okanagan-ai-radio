@@ -18,6 +18,8 @@ export type ScriptContext = {
   };
   banterTheme?: BanterTheme;
   lastBanterTheme?: BanterTheme | null;
+  mentionHost?: boolean;
+  hostPhraseIndex?: number;
 };
 
 export type SongIntro = {
@@ -54,6 +56,33 @@ export const ON_AIR_NAME = "Okanagan Radio";
 
 export function stationLockIn() {
   return `You're locked in to ${ON_AIR_NAME}.`;
+}
+
+const HOST_CREDIT_TOPICS = new Set(["id", "update", "banter", "weather"]);
+
+export function shouldMentionHost(lastMentioned: boolean, topic: string) {
+  if (lastMentioned) return false;
+  return HOST_CREDIT_TOPICS.has(topic);
+}
+
+export function mentionsHost(text: string, hostName: string) {
+  const name = hostName.trim();
+  if (!name) return false;
+  return text.toLowerCase().includes(name.toLowerCase());
+}
+
+export function hostCreditPhrases(hostName: string) {
+  return [
+    `${hostName} here on ${ON_AIR_NAME}.`,
+    `${stationLockIn()} I'm ${hostName}.`,
+    `This is ${hostName} on ${ON_AIR_NAME}.`,
+  ];
+}
+
+export function stationOpen(ctx: Pick<ScriptContext, "hostName"> & { mentionHost?: boolean; hostPhraseIndex?: number }) {
+  if (!ctx.mentionHost) return stationLockIn();
+  const phrases = hostCreditPhrases(ctx.hostName);
+  return phrases[(ctx.hostPhraseIndex ?? 0) % phrases.length]!;
 }
 
 // Phrases that sound like generated filler. Templates avoid them; LLM rewrites that add them are dropped.
@@ -223,26 +252,26 @@ export function writeIdScript(ctx: ScriptContext) {
   const tease = weather
     ? ` Right now in ${ctx.city} it's ${spokenConditions(weather.summary)} and ${tempPhrase(weather.tempC)}.`
     : ` You're in ${ctx.city}.`;
-  return `${stationLockIn()} ${time}.${tease} I'm ${ctx.hostName}.`;
+  return `${stationOpen(ctx)} ${time}.${tease}`;
 }
 
 export function writeWeatherScript(ctx: ScriptContext) {
   const weather = ctx.brief.weather;
   if (!weather) {
-    return `${stationLockIn()} You're in ${ctx.city}.`;
+    return `${stationOpen(ctx)} You're in ${ctx.city}.`;
   }
   const alerts = weather.alerts ?? [];
   const alertLine = alerts.length
     ? ` Environment Canada alert for the Central Okanagan: ${spoken(alerts[0]!.title)}. ${firstSentence(alerts[0]!.summary)}`
     : "";
   const wind = weather.windKmh >= 30 ? ` Winds around ${Math.round(weather.windKmh)} kilometres an hour.` : "";
-  return `${stationLockIn()} Right now in ${ctx.city}, it's ${spokenConditions(weather.summary)}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. Today's high is ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow, ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${wind}${alertLine}`;
+  return `${stationOpen(ctx)} Right now in ${ctx.city}, it's ${spokenConditions(weather.summary)}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. Today's high is ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow, ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${wind}${alertLine}`;
 }
 
 export function writeNewsScript(ctx: ScriptContext) {
   const stories = ctx.brief.news.slice(0, 3);
   if (!stories.length) {
-    return `${stationLockIn()} No new local or B.C. stories this hour.`;
+    return `${stationOpen(ctx)} No new local or B.C. stories this hour.`;
   }
   const lines = stories.map((story) => {
     const title = sentence(story.title);
@@ -254,13 +283,13 @@ export function writeNewsScript(ctx: ScriptContext) {
     return `${fact} That's from ${spoken(story.source)}.`;
   });
   const lead = ctx.brief.newsStale ? "A couple of stories still standing. " : "";
-  return `${stationLockIn()} ${lead}${lines.join(" ")}`.replace(/\s+/g, " ").trim();
+  return `${stationOpen(ctx)} ${lead}${lines.join(" ")}`.replace(/\s+/g, " ").trim();
 }
 
 export function writeEventsScript(ctx: ScriptContext) {
   const events = ctx.brief.events.slice(0, 3);
   if (!events.length) {
-    return `${stationLockIn()}`;
+    return `${stationOpen(ctx)}`;
   }
   const lines = events
     .map((event) => {
@@ -268,7 +297,7 @@ export function writeEventsScript(ctx: ScriptContext) {
       return `${spoken(event.title)}. ${detail} That's from ${spoken(event.source)}.`.replace(/\s+/g, " ").trim();
     })
     .join(" ");
-  return `${stationLockIn()} Around ${ctx.region}. ${lines}`;
+  return `${stationOpen(ctx)} Around ${ctx.region}. ${lines}`;
 }
 
 export function nextBanterTheme(
@@ -307,20 +336,20 @@ export function writeBanterScript(ctx: ScriptContext) {
   if (theme === "sports") {
     const story = ctx.brief.sports[0];
     if (story) {
-      return `${stationLockIn()} ${sentence(story.title)} That's from ${spoken(story.source)}.`;
+      return `${stationOpen(ctx)} ${sentence(story.title)} That's from ${spoken(story.source)}.`;
     }
   }
   if (theme === "community") {
     const event = ctx.brief.events[0];
     if (event) {
-      return `${stationLockIn()} ${sentence(event.title)} That's from ${spoken(event.source)}.`;
+      return `${stationOpen(ctx)} ${sentence(event.title)} That's from ${spoken(event.source)}.`;
     }
   }
   if (theme === "history") {
-    return `${stationLockIn()} Kelowna sits on the east shore of the lake, West Kelowna across the water, on Syilx Okanagan land. I'm ${ctx.hostName}.`;
+    return `${stationOpen(ctx)} Kelowna sits on the east shore of the lake, West Kelowna across the water, on Syilx Okanagan land.`;
   }
   if (theme === "weather" && weather) {
-    return `${stationLockIn()} Right now in ${ctx.city}, it's ${spokenConditions(weather.summary)}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
+    return `${stationOpen(ctx)} Right now in ${ctx.city}, it's ${spokenConditions(weather.summary)}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
   }
   if (theme === "everyday") {
     const cold = weather && weather.tempC <= 2;
@@ -330,12 +359,12 @@ export function writeBanterScript(ctx: ScriptContext) {
       : cold
         ? "It's a cold one, so dress for it if you're heading out."
         : `It's ${daypart(zone.hour)} in ${ctx.city}.`;
-    return `${stationLockIn()} ${tip} I'm ${ctx.hostName}.`;
+    return `${stationOpen(ctx)} ${tip}`;
   }
   const temp = weather
     ? `It's ${spokenConditions(weather.summary)} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
     : `I'm in ${ctx.city}.`;
-  return `${stationLockIn()} ${seasonalLine(ctx, zone.month)} ${temp} I'm ${ctx.hostName}.`;
+  return `${stationOpen(ctx)} ${seasonalLine(ctx, zone.month)} ${temp}`;
 }
 
 export function writeRequestScript(ctx: ScriptContext) {
@@ -345,7 +374,7 @@ export function writeRequestScript(ctx: ScriptContext) {
   if (!fact || hasFluff(fact)) return null;
   const who = request.name === "A listener" ? "A listener" : request.name;
   const topic = midSentence(normalizeRequestText(request.text));
-  const line = `${stationLockIn()} ${who} asked about ${topic}. ${fact}`;
+  const line = `${stationOpen(ctx)} ${who} asked about ${topic}. ${fact}`;
   return hasFluff(line) ? null : line;
 }
 

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ContentBrief, Story } from "./types";
 import { markAired, storyFingerprint, storyId } from "./aired";
+import { HOST_NAME } from "./config";
+import { mentionsHost } from "./script";
 import { pickUpdate } from "./updates";
 
 function story(partial: Partial<Story> & Pick<Story, "title" | "url" | "source">): Story {
@@ -44,6 +46,7 @@ describe("update rotation", () => {
     const aired = { items: [] as ReturnType<typeof markAired>, last: null as string | null, phrase: 0 };
     const lines: string[] = [];
     const categories: string[] = [];
+    let namedLast = false;
     for (let i = 0; i < 6; i += 1) {
       const pick = pickUpdate({
         brief,
@@ -53,10 +56,14 @@ describe("update rotation", () => {
         phraseIndex: aired.phrase,
         now: new Date("2026-12-05T19:20:00Z"),
         timeZone: "America/Vancouver",
-        hostName: "Riley",
+        hostName: HOST_NAME,
+        mentionHost: !namedLast,
       });
       lines.push(pick.script);
       categories.push(pick.category);
+      const named = mentionsHost(pick.script, HOST_NAME);
+      if (namedLast) assert.equal(named, false);
+      namedLast = named;
       if (pick.category !== "backsell") aired.last = pick.category;
       aired.phrase += 1;
       for (const item of pick.aired) aired.items = markAired(aired.items, item);
@@ -68,6 +75,8 @@ describe("update rotation", () => {
     assert.match(lines[1]!, /Kelowna/i);
     assert.match(lines[2]!, /new park/);
     assert.doesNotMatch(lines.join(" "), /confirmed brief|won't guess|I checked/i);
+    assert.ok(lines.some((line) => mentionsHost(line, HOST_NAME)));
+    assert.ok(lines.some((line) => !mentionsHost(line, HOST_NAME)));
     const seventh = pickUpdate({
       brief,
       aired: aired.items,
@@ -76,7 +85,7 @@ describe("update rotation", () => {
       phraseIndex: aired.phrase,
       now: new Date("2026-12-05T19:20:00Z"),
       timeZone: "America/Vancouver",
-      hostName: "Riley",
+      hostName: HOST_NAME,
     });
     assert.equal(seventh.category, "backsell");
     assert.match(seventh.script, /Vineyard Road/);
@@ -105,7 +114,7 @@ describe("update rotation", () => {
         phraseIndex: i,
         now: new Date("2026-12-05T19:20:00Z"),
         timeZone: "America/Vancouver",
-        hostName: "Riley",
+        hostName: HOST_NAME,
       });
       picks.push({ category: pick.category, title: pick.title });
       if (pick.category !== "backsell") last = pick.category;
