@@ -34,6 +34,13 @@ export function tempPhrase(celsius: number) {
   return `${rounded} degrees`;
 }
 
+export function spokenConditions(summary: string) {
+  if (summary === "snow") return "snowing";
+  if (summary === "light snow") return "light snow";
+  if (summary === "heavy snow") return "heavy snow";
+  return summary;
+}
+
 export function spoken(value: string) {
   return value
     .replace(/https?:\/\/\S+/g, "")
@@ -60,11 +67,15 @@ function sentence(value: string) {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
-function firstSentence(value: string) {
+export function firstSentence(value: string) {
   const text = spoken(value);
   if (!text) return "";
-  const match = text.match(/.*?[.!?](?=\s|$)/);
-  return sentence(match?.[0] ?? text);
+  const marked = text.replace(
+    /\b(?:(?:[A-Z]\.){2,4}|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Mr|Mrs|Ms|Dr|St|Hwy|No|vs|Inc|Ltd|Corp|Ave|Rd|Mt)\.)/g,
+    (chunk) => chunk.replace(/\./g, "\u2024"),
+  );
+  const match = marked.match(/.*?[.!?](?=\s|$)/);
+  return sentence((match?.[0] ?? marked).replace(/\u2024/g, "."));
 }
 
 // Who made a song is never said on air. Drop any sentence of a description that does.
@@ -188,7 +199,7 @@ function relatedWeatherFact(ctx: ScriptContext, query: string): string | null {
   if (alert) {
     return `Environment Canada has an alert for the Central Okanagan: ${spoken(alert.title)}.`;
   }
-  return `It's ${weather.summary} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}.`;
+  return `It's ${spokenConditions(weather.summary)} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}.`;
 }
 
 export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">) {
@@ -206,7 +217,7 @@ export function writeIdScript(ctx: ScriptContext) {
   const time = spokenClock(ctx.now, ctx.timeZone);
   const weather = ctx.brief.weather;
   const tease = weather
-    ? ` Right now in ${ctx.city} it's ${weather.summary} and ${tempPhrase(weather.tempC)}.`
+    ? ` Right now in ${ctx.city} it's ${spokenConditions(weather.summary)} and ${tempPhrase(weather.tempC)}.`
     : ` You're in ${ctx.city}.`;
   return `${ON_AIR_NAME}. ${time}.${tease} I'm ${ctx.hostName}.`;
 }
@@ -221,7 +232,7 @@ export function writeWeatherScript(ctx: ScriptContext) {
     ? ` Environment Canada alert for the Central Okanagan: ${spoken(alerts[0]!.title)}. ${firstSentence(alerts[0]!.summary)}`
     : "";
   const wind = weather.windKmh >= 30 ? ` Winds around ${Math.round(weather.windKmh)} kilometres an hour.` : "";
-  return `${ON_AIR_NAME}. It's ${weather.summary} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. Today's high is ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow, ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${wind}${alertLine}`;
+  return `${ON_AIR_NAME}. It's ${spokenConditions(weather.summary)} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. Today's high is ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow, ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${wind}${alertLine}`;
 }
 
 export function writeNewsScript(ctx: ScriptContext) {
@@ -305,7 +316,7 @@ export function writeBanterScript(ctx: ScriptContext) {
     return `${ON_AIR_NAME}. Kelowna sits on the east shore of the lake, West Kelowna across the water, on Syilx Okanagan land. I'm ${ctx.hostName}.`;
   }
   if (theme === "weather" && weather) {
-    return `${ON_AIR_NAME}. It's ${weather.summary} in ${ctx.city}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
+    return `${ON_AIR_NAME}. It's ${spokenConditions(weather.summary)} in ${ctx.city}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
   }
   if (theme === "everyday") {
     const cold = weather && weather.tempC <= 2;
@@ -318,7 +329,7 @@ export function writeBanterScript(ctx: ScriptContext) {
     return `${ON_AIR_NAME}. ${tip} I'm ${ctx.hostName}.`;
   }
   const temp = weather
-    ? `It's ${weather.summary} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
+    ? `It's ${spokenConditions(weather.summary)} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
     : `I'm in ${ctx.city}.`;
   return `${ON_AIR_NAME}. ${seasonalLine(ctx, zone.month)} ${temp} I'm ${ctx.hostName}.`;
 }

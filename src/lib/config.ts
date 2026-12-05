@@ -57,7 +57,7 @@ export function loadConfig(): AppConfig {
     ...ttsChoice(),
     ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || DEFAULT_TTS_INSTRUCTIONS,
     libraryDir: process.env.LIBRARY_DIR?.trim() || "",
-    contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 20)) * 60_000,
+    contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 15)) * 60_000,
     requestLimitPerHour: Math.max(1, num(process.env.REQUEST_LIMIT_PER_HOUR, 6)),
     requestMinIntervalMs: Math.max(10, num(process.env.REQUEST_MIN_INTERVAL_SECONDS, 180)) * 1000,
   };

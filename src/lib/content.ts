@@ -2,7 +2,7 @@ import type { AppConfig } from "@/lib/config";
 import { loadConfig } from "@/lib/config";
 import { isImpactStory } from "@/lib/impact";
 import { parseFeedXml, type FeedItem } from "@/lib/rss";
-import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
+import type { ContentBrief, Forecast, Story, WeatherBrief } from "@/lib/types";
 import { describeWeatherCode } from "@/lib/weather-codes";
 
 const LOCAL_RE =
@@ -11,7 +11,7 @@ const EVENT_RE =
   /\b(festival|market|concert|tickets|fireworks|parade|tournament|game|exhibition|theatre|theater|fair|marathon|gala|fundraiser|comedy|rodeo|regatta|workshop|new year|ring in|live music|playoffs?|season opener|registration|santa bus|street market|ice rink)\b/i;
 const SPORTS_RE = /rocket|kelowna|okanagan|whl|penticton|vernon|west kelowna/i;
 const LOCAL_ROAD_RE =
-  /\b(highway\s*97c?|hwy\.?\s*97c?|highway\s*33|hwy\.?\s*33|westside\s*r(?:oa)?d|harvey(?:\s*avenue|\s*ave)?|kelowna|west kelowna|peachland|lake country|vernon|penticton|summerland|winfield|rutland)\b/i;
+  /\b(highway\s*97[abc]?|hwy\.?\s*97[abc]?|highway\s*33|hwy\.?\s*33|highway\s*5\b|hwy\.?\s*5\b|highway\s*6\b|hwy\.?\s*6\b|coquihalla|coq\b|okanagan connector|pennask|westside\s*r(?:oa)?d|harvey(?:\s*avenue|\s*ave)?|kelowna|west kelowna|peachland|lake country|vernon|penticton|summerland|winfield|rutland|merritt)\b/i;
 
 export type FeedScope = "local" | "provincial" | "national";
 
@@ -31,6 +31,15 @@ const FEEDS: FeedSpec[] = [
   { url: "https://www.castanet.net/rss/page-86.xml", source: "Castanet", place: "Peachland", tier: "nearby", scope: "local" },
   { url: "https://www.kelownacapnews.com/feed/", source: "Kelowna Capital News", place: "Kelowna", tier: "filtered", scope: "local", requireLocal: true },
   { url: "https://www.kelownanow.com/feed/", source: "Kelowna Now", place: "Kelowna", tier: "filtered", scope: "local", requireLocal: true },
+  { url: "https://infonews.ca/rss/", source: "InfoNews", place: "Kelowna", tier: "filtered", scope: "local", requireLocal: true },
+  {
+    url: "https://www.cbc.ca/webfeed/rss/rss-canada-britishcolumbia",
+    source: "CBC News",
+    place: "Kelowna",
+    tier: "filtered",
+    scope: "local",
+    requireLocal: true,
+  },
   { url: "https://www.castanet.net/rss/page-2.xml", source: "Castanet", place: "Vernon", tier: "valley", scope: "local" },
   { url: "https://www.castanet.net/rss/page-21.xml", source: "Castanet", place: "Penticton", tier: "valley", scope: "local" },
   { url: "https://www.castanet.net/rss/page-7.xml", source: "Castanet Sports", place: "Kelowna", tier: "sports", scope: "local" },
@@ -64,9 +73,16 @@ const FEEDS: FeedSpec[] = [
 ];
 
 const HOUR = 60 * 60 * 1000;
-const DRIVEBC_URL =
-  "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&area_id=drivebc.ca/5&limit=100";
-const EC_ALERTS_URL = "https://weather.gc.ca/rss/battleboard/bcrm3_e.xml";
+const DRIVEBC_URLS = [
+  "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&area_id=drivebc.ca/5&limit=100",
+  "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&area_id=drivebc.ca/6&limit=100",
+  "https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&area_id=drivebc.ca/1&limit=100",
+];
+const EC_ALERT_FEEDS = [
+  { url: "https://weather.gc.ca/rss/battleboard/bcrm3_e.xml", place: "Kelowna" },
+  { url: "https://weather.gc.ca/rss/battleboard/bcrm1_e.xml", place: "Vernon" },
+  { url: "https://weather.gc.ca/rss/battleboard/bcrm2_e.xml", place: "Penticton" },
+];
 const BOC_RATE_URL = "https://www.bankofcanada.ca/valet/observations/V39079/json?recent=40";
 
 function num(value: unknown) {
@@ -109,8 +125,10 @@ function allowItem(spec: FeedSpec, title: string, summary: string) {
 }
 
 export function isUsefulEvent(title: string, summary = "") {
-  if (!EVENT_RE.test(`${title} ${summary}`)) return false;
-  return isImpactStory(title, summary) || /\b(parade|market|registration|road closure|ice rink|santa bus|recreation|community award)\b/i.test(`${title} ${summary}`);
+  const hay = `${title} ${summary}`;
+  if (/\b(housing prices?|benchmark housing|real estate market|mls listings?)\b/i.test(hay)) return false;
+  if (!EVENT_RE.test(hay)) return false;
+  return isImpactStory(title, summary) || /\b(parade|market|registration|road closure|ice rink|santa bus|recreation|community award)\b/i.test(hay);
 }
 
 type RankedStory = Story & { tier: FeedSpec["tier"] | "roads" | "alerts" };
@@ -142,13 +160,13 @@ export function selectNews(stories: RankedStory[], now = Date.now()) {
   const events = ranked
     .filter((story) => story.scope === "local" && isUsefulEvent(story.title, story.summary))
     .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
-    .slice(0, 3)
+    .slice(0, 8)
     .map(toStory);
 
   const eventKeys = new Set(events.map((event) => event.title));
   const sports = ranked
     .filter((story) => story.tier === "sports" && !eventKeys.has(story.title))
-    .slice(0, 3)
+    .slice(0, 8)
     .map(toStory);
 
   const candidates = ranked.filter((story) => {
@@ -156,19 +174,18 @@ export function selectNews(stories: RankedStory[], now = Date.now()) {
     if (story.tier === "roads" || story.tier === "alerts") return true;
     return isImpactStory(story.title, story.summary);
   });
-  const local = candidates.filter((story) => story.scope === "local").slice(0, 2);
-  const provincial = candidates.filter((story) => story.scope === "provincial").slice(0, 1);
-  const national = candidates.filter((story) => story.scope === "national").slice(0, 1);
-  const picked = [...local, ...provincial, ...national];
-  const seen = new Set(picked.map((story) => story.title));
-  for (const story of candidates) {
-    if (picked.length >= 3) break;
-    if (seen.has(story.title)) continue;
-    picked.push(story);
-    seen.add(story.title);
-  }
-  const news = picked.slice(0, 3).map(toStory);
-  return { news, events, sports, newsStale };
+  const roads = ranked.filter((story) => story.tier === "roads" || story.tier === "alerts").slice(0, 10).map(toStory);
+  const roadKeys = new Set(roads.map((story) => story.title));
+  const localNews = candidates
+    .filter((story) => story.scope === "local" && !roadKeys.has(story.title))
+    .slice(0, 10)
+    .map(toStory);
+  const wider = candidates
+    .filter((story) => story.scope !== "local" && !roadKeys.has(story.title))
+    .slice(0, 10)
+    .map(toStory);
+  const news = localNews;
+  return { news, events, sports, roads, wider, newsStale };
 }
 
 type DriveBcEvent = {
@@ -195,8 +212,7 @@ export function driveBcStories(events: DriveBcEvent[], now = Date.now()): Ranked
     if (kind === "ROAD_CONDITION" && age > 36 * HOUR) continue;
     if (kind === "CONSTRUCTION" && age > 21 * 24 * HOUR) continue;
     const roadLabel = roads || "area highways";
-    const headline = (event.headline ?? "Road update").replace(/_/g, " ");
-    const title = `${headline} on ${roadLabel}`;
+    const title = driveBcTitle(event.headline, event.event_type, description, roadLabel);
     stories.push({
       title,
       url: event.url ?? "https://www.drivebc.ca/",
@@ -210,7 +226,7 @@ export function driveBcStories(events: DriveBcEvent[], now = Date.now()): Ranked
   }
   return stories
     .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
-    .slice(0, 3);
+    .slice(0, 10);
 }
 
 export function policyRateStory(payload: {
@@ -256,14 +272,82 @@ export function weatherAlerts(items: FeedItem[]) {
       summary: item.summary,
       url: item.url || "https://weather.gc.ca/warnings/report_e.html?bcrm3",
     }))
-    .slice(0, 3);
+    .slice(0, 10);
 }
 
-async function fetchWeather(config: AppConfig): Promise<WeatherBrief> {
+const WEATHER_PLACES: { place: string; latitude: number; longitude: number }[] = [
+  { place: "Kelowna", latitude: 49.888, longitude: -119.496 },
+  { place: "Vernon", latitude: 50.267, longitude: -119.272 },
+  { place: "Penticton", latitude: 49.499, longitude: -119.594 },
+  { place: "Big White", latitude: 49.722, longitude: -118.929 },
+  { place: "Silver Star", latitude: 50.359, longitude: -119.061 },
+];
+
+function dropRepeatedPlace(value: string) {
+  return value.replace(/\s*\(([^)]+)\)/g, (all, inner: string) =>
+    value.replace(all, "").toLowerCase().includes(String(inner).toLowerCase()) ? "" : all,
+  );
+}
+
+function driveBcTitle(headline: string | undefined, eventType: string | undefined, description: string, roadLabel: string) {
+  const raw = dropRepeatedPlace(description.replace(/\s+/g, " ").trim());
+  const detail = raw.split(/(?<=\.)\s+/)[0]?.trim() ?? "";
+  if (detail) {
+    const lower = detail.toLowerCase();
+    if (lower.includes(roadLabel.toLowerCase())) return detail.replace(/\.$/, "");
+    return `${detail.replace(/\.$/, "")} on ${roadLabel}`;
+  }
+  const kind = (eventType || headline || "road update").replace(/_/g, " ").toLowerCase();
+  const spokenKind = kind === "road condition" || kind === "road conditions" ? "Road conditions" : kind.charAt(0).toUpperCase() + kind.slice(1);
+  return `${spokenKind} on ${roadLabel}`;
+}
+
+function localYmd(date: Date, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function describeMetNoSymbol(symbol: string) {
+  const key = symbol.replace(/_(day|night)$/, "").toLowerCase();
+  if (/thunder/.test(key)) return "a thunderstorm";
+  if (/heavysnow|heavysnowshowers/.test(key)) return "heavy snow";
+  if (/snowshowers/.test(key)) return "snow showers";
+  if (/lightsnow/.test(key)) return "light snow";
+  if (/snow/.test(key)) return "snow";
+  if (/sleet|rainand?snow/.test(key)) return "sleet";
+  if (/heavyrain|heavyrainshowers/.test(key)) return "heavy rain";
+  if (/rainshowers/.test(key)) return "rain showers";
+  if (/lightrain/.test(key)) return "light rain";
+  if (/rain/.test(key)) return "rain";
+  if (/fog/.test(key)) return "foggy";
+  if (/cloudy/.test(key) && /partly/.test(key)) return "partly cloudy";
+  if (/cloudy/.test(key)) return "overcast";
+  if (/fair|clearsky|clear/.test(key)) return "clear";
+  return "unsettled";
+}
+
+async function fetchJson(url: string) {
+  const response = await fetch(url, {
+    headers: {
+      "User-Agent": "OkanaganAIRadio/1.0 (personal friends station)",
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(10_000),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`${response.status} for ${url}`);
+  return response.json() as Promise<unknown>;
+}
+
+async function fetchOpenMeteo(latitude: number, longitude: number, timezone: string): Promise<WeatherBrief> {
   const url = new URL("https://api.open-meteo.com/v1/forecast");
-  url.searchParams.set("latitude", String(config.latitude));
-  url.searchParams.set("longitude", String(config.longitude));
-  url.searchParams.set("timezone", config.timezone);
+  url.searchParams.set("latitude", String(latitude));
+  url.searchParams.set("longitude", String(longitude));
+  url.searchParams.set("timezone", timezone);
   url.searchParams.set("temperature_unit", "celsius");
   url.searchParams.set("wind_speed_unit", "kmh");
   url.searchParams.set("precipitation_unit", "mm");
@@ -276,7 +360,7 @@ async function fetchWeather(config: AppConfig): Promise<WeatherBrief> {
     "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
   );
   url.searchParams.set("forecast_days", "2");
-  const payload = (await fetchText(url.toString()).then((body) => JSON.parse(body))) as {
+  const payload = (await fetchJson(url.toString())) as {
     current?: Record<string, unknown>;
     daily?: Record<string, unknown[]>;
   };
@@ -309,13 +393,86 @@ async function fetchWeather(config: AppConfig): Promise<WeatherBrief> {
   };
 }
 
+async function fetchMetNo(latitude: number, longitude: number, timezone: string): Promise<WeatherBrief> {
+  const url = new URL("https://api.met.no/weatherapi/locationforecast/2.0/compact");
+  url.searchParams.set("lat", String(latitude));
+  url.searchParams.set("lon", String(longitude));
+  const payload = (await fetchJson(url.toString())) as {
+    properties?: {
+      timeseries?: {
+        time: string;
+        data?: {
+          instant?: { details?: Record<string, unknown> };
+          next_1_hours?: { summary?: { symbol_code?: string }; details?: Record<string, unknown> };
+          next_6_hours?: { summary?: { symbol_code?: string }; details?: Record<string, unknown> };
+        };
+      }[];
+    };
+  };
+  const series = payload.properties?.timeseries ?? [];
+  if (!series.length) throw new Error("met.no payload missing timeseries");
+  const now = Date.now();
+  const currentRow = series.find((row) => Date.parse(row.time) >= now - 30 * 60_000) ?? series[0]!;
+  const tempC = num(currentRow.data?.instant?.details?.air_temperature);
+  if (tempC == null) throw new Error("met.no payload missing temperature");
+  const symbol =
+    currentRow.data?.next_1_hours?.summary?.symbol_code ??
+    currentRow.data?.next_6_hours?.summary?.symbol_code ??
+    "";
+  const summary = describeMetNoSymbol(symbol);
+  const tempsByDay = new Map<string, number[]>();
+  for (const row of series) {
+    const stamp = Date.parse(row.time);
+    if (!Number.isFinite(stamp)) continue;
+    const temp = num(row.data?.instant?.details?.air_temperature);
+    if (temp == null) continue;
+    const day = localYmd(new Date(stamp), timezone);
+    const list = tempsByDay.get(day) ?? [];
+    list.push(temp);
+    tempsByDay.set(day, list);
+  }
+  const today = localYmd(new Date(), timezone);
+  const tomorrow = localYmd(new Date(Date.now() + 24 * 3600_000), timezone);
+  const todayTemps = tempsByDay.get(today) ?? [tempC];
+  const tomorrowTemps = tempsByDay.get(tomorrow) ?? todayTemps;
+  const windMs = num(currentRow.data?.instant?.details?.wind_speed) ?? 0;
+  return {
+    tempC,
+    feelsC: tempC,
+    code: 0,
+    summary,
+    windKmh: Math.round(windMs * 3.6),
+    precipMm: num(currentRow.data?.next_1_hours?.details?.precipitation_amount) ?? 0,
+    todayMax: Math.max(...todayTemps),
+    todayMin: Math.min(...todayTemps),
+    precipProb: 0,
+    sunrise: "",
+    sunset: "",
+    tomorrowSummary: summary,
+    tomorrowMax: Math.max(...tomorrowTemps),
+    tomorrowMin: Math.min(...tomorrowTemps),
+    alerts: [],
+  };
+}
+
+async function fetchWeather(latitude: number, longitude: number, timezone: string): Promise<WeatherBrief> {
+  try {
+    return await fetchOpenMeteo(latitude, longitude, timezone);
+  } catch {
+    return await fetchMetNo(latitude, longitude, timezone);
+  }
+}
+
 export function emptyBrief(error?: string): ContentBrief {
   return {
     fetchedAt: Date.now(),
     weather: null,
+    forecasts: [],
+    roads: [],
     news: [],
     events: [],
     sports: [],
+    wider: [],
     newsStale: false,
     errors: error ? [error] : [],
   };
@@ -325,25 +482,55 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
   const errors: string[] = [];
   const stories: RankedStory[] = [];
   const seen = new Set<string>();
+  const places = WEATHER_PLACES.map((place) =>
+    place.place === "Kelowna"
+      ? { ...place, latitude: config.latitude, longitude: config.longitude }
+      : place,
+  );
 
-  const [weatherResult, alertsResult, driveResult, rateResult, ...feedResults] = await Promise.allSettled([
-    fetchWeather(config),
-    fetchText(EC_ALERTS_URL).then((xml) => parseFeedXml(xml)),
-    fetchText(DRIVEBC_URL).then((body) => JSON.parse(body) as { events?: DriveBcEvent[] }),
-    fetchText(BOC_RATE_URL).then((body) => JSON.parse(body) as Parameters<typeof policyRateStory>[0]),
-    ...FEEDS.map(async (spec) => {
-      const xml = await fetchText(spec.url);
-      return { spec, items: parseFeedXml(xml) };
-    }),
+  const weatherTasks = places.map((place) =>
+    fetchWeather(place.latitude, place.longitude, config.timezone).then((weather) => ({ place: place.place, weather })),
+  );
+  const alertTasks = EC_ALERT_FEEDS.map((feed) =>
+    fetchText(feed.url).then((xml) => ({ place: feed.place, items: parseFeedXml(xml) })),
+  );
+  const driveTasks = DRIVEBC_URLS.map((url) =>
+    fetchText(url).then((body) => JSON.parse(body) as { events?: DriveBcEvent[] }),
+  );
+
+  const [weatherResults, alertResults, driveResults, rateResult, ...feedResults] = await Promise.all([
+    Promise.allSettled(weatherTasks),
+    Promise.allSettled(alertTasks),
+    Promise.allSettled(driveTasks),
+    Promise.allSettled([
+      fetchText(BOC_RATE_URL).then((body) => JSON.parse(body) as Parameters<typeof policyRateStory>[0]),
+    ]),
+    ...FEEDS.map((spec) =>
+      Promise.allSettled([fetchText(spec.url).then((xml) => ({ spec, items: parseFeedXml(xml) }))]).then(
+        (rows) => rows[0]!,
+      ),
+    ),
   ]);
 
-  let weather: WeatherBrief | null = null;
-  if (weatherResult.status === "fulfilled") weather = weatherResult.value;
-  else errors.push("Weather did not load.");
+  const forecasts: Forecast[] = [];
+  weatherResults.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      forecasts.push({ ...result.value.weather, place: result.value.place });
+    } else {
+      errors.push(`${places[index]!.place} weather did not load.`);
+    }
+  });
+  const weather = forecasts.find((item) => item.place === "Kelowna") ?? forecasts[0] ?? null;
 
-  if (alertsResult.status === "fulfilled") {
-    const alerts = weatherAlerts(alertsResult.value);
-    if (weather) weather.alerts = alerts;
+  alertResults.forEach((result, index) => {
+    const place = EC_ALERT_FEEDS[index]!.place;
+    if (result.status !== "fulfilled") {
+      errors.push(`Environment Canada alerts for ${place} did not load.`);
+      return;
+    }
+    const alerts = weatherAlerts(result.value.items);
+    const forecast = forecasts.find((item) => item.place === place);
+    if (forecast) forecast.alerts = alerts;
     for (const alert of alerts) {
       const key = alert.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
       if (!key || seen.has(key)) continue;
@@ -352,30 +539,34 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
         title: alert.title,
         url: alert.url,
         source: "Environment Canada",
-        place: "Kelowna",
+        place,
         publishedAt: Date.now(),
         summary: alert.summary,
         scope: "local",
         tier: "alerts",
       });
     }
-  } else {
-    errors.push("Environment Canada alerts did not load.");
-  }
+  });
 
-  if (driveResult.status === "fulfilled") {
-    for (const story of driveBcStories(driveResult.value.events ?? [])) {
-      const key = story.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      stories.push(story);
+  const driveEvents: DriveBcEvent[] = [];
+  let driveOk = false;
+  for (const result of driveResults) {
+    if (result.status === "fulfilled") {
+      driveOk = true;
+      driveEvents.push(...(result.value.events ?? []));
     }
-  } else {
-    errors.push("DriveBC did not load.");
+  }
+  if (!driveOk) errors.push("DriveBC did not load.");
+  for (const story of driveBcStories(driveEvents)) {
+    const key = story.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    stories.push(story);
   }
 
-  if (rateResult.status === "fulfilled") {
-    const rate = policyRateStory(rateResult.value);
+  const rateSettled = rateResult[0];
+  if (rateSettled && rateSettled.status === "fulfilled") {
+    const rate = policyRateStory(rateSettled.value);
     if (rate) {
       const key = rate.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
       if (key && !seen.has(key)) {
@@ -417,9 +608,12 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
   return {
     fetchedAt: Date.now(),
     weather,
+    forecasts,
+    roads: selected.roads,
     news: selected.news,
     events: selected.events,
     sports: selected.sports,
+    wider: selected.wider,
     newsStale: selected.newsStale,
     errors,
   };

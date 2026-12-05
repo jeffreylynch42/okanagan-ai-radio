@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ContentBrief } from "./types";
 import {
+  firstSentence,
   tempPhrase,
   writeFallbackIntro,
   writeIdScript,
@@ -18,6 +19,9 @@ const brief: ContentBrief = {
   fetchedAt: Date.parse("2026-12-05T03:00:00Z"),
   newsStale: false,
   errors: [],
+  forecasts: [],
+  roads: [],
+  wider: [],
   news: [
     {
       title: "Council approves the new park",
@@ -165,5 +169,18 @@ describe("request copy", () => {
     assert.match(script ?? "", /Westside Road is closed at Gellatly/);
     assert.match(script ?? "", /DriveBC/);
     assert.doesNotMatch(script ?? "", /I checked|I won't guess|confirmed brief/i);
+  });
+});
+
+describe("firstSentence", () => {
+  it("does not split on initials or month abbreviations", () => {
+    assert.equal(
+      firstSentence("Helping B.C. drivers save on auto insurance costs"),
+      "Helping B.C. drivers save on auto insurance costs.",
+    );
+    assert.equal(
+      firstSentence("Kelowna's business licence renewal deadline is Jan. 15."),
+      "Kelowna's business licence renewal deadline is Jan. 15.",
+    );
   });
 });

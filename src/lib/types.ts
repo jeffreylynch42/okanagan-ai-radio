@@ -32,12 +32,17 @@ export type ResearchNote = {
   url?: string;
 };
 
+export type Forecast = WeatherBrief & { place: string };
+
 export type ContentBrief = {
   fetchedAt: number;
   weather: WeatherBrief | null;
+  forecasts: Forecast[];
+  roads: Story[];
   news: Story[];
   events: Story[];
   sports: Story[];
+  wider: Story[];
   newsStale: boolean;
   errors: string[];
 };

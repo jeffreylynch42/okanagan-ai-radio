@@ -27,7 +27,8 @@ describe("driveBcStories", () => {
       now,
     );
     assert.equal(stories.length, 1);
-    assert.match(stories[0]?.title ?? "", /Highway 33/);
+    assert.match(stories[0]?.title ?? "", /Slippery sections.*Highway 33|Highway 33/);
+    assert.equal(/ROAD CONDITION/i.test(stories[0]?.title ?? ""), false);
     assert.equal(stories[0]?.source, "DriveBC");
   });
 });
@@ -116,11 +117,11 @@ describe("selectNews", () => {
       ],
       now,
     );
-    assert.equal(selected.news.length, 3);
-    assert.equal(selected.news[0]?.source, "DriveBC");
-    assert.ok(selected.news.some((story) => story.source === "CBC British Columbia"));
-    assert.ok(selected.news.some((story) => story.source === "Bank of Canada"));
+    assert.ok(selected.roads.some((story) => story.source === "DriveBC"));
+    assert.ok(selected.wider.some((story) => story.source === "CBC British Columbia"));
+    assert.ok(selected.wider.some((story) => story.source === "Bank of Canada"));
     assert.equal(selected.news.some((story) => /wine column/i.test(story.title)), false);
+    assert.equal(selected.wider.some((story) => /wine column/i.test(story.title)), false);
   });
 });
 
@@ -128,5 +129,6 @@ describe("isUsefulEvent", () => {
   it("keeps practical community events", () => {
     assert.equal(isUsefulEvent("Road closures and parking restrictions this weekend for Parade with a Purpose"), true);
     assert.equal(isUsefulEvent("Wine column: The etiquette of giving wine as a hostess gift"), false);
+    assert.equal(isUsefulEvent("Most benchmark housing prices in Okanagan, Kamloops and Kootenays drop", "The housing market cooled off."), false);
   });
 });

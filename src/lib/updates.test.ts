@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { ContentBrief, Story } from "./types";
+import { markAired, storyFingerprint, storyId } from "./aired";
+import { pickUpdate } from "./updates";
+
+function story(partial: Partial<Story> & Pick<Story, "title" | "url" | "source">): Story {
+  return { place: "Kelowna", publishedAt: Date.parse("2026-12-05T18:00:00Z"), summary: "", scope: "local", ...partial };
+}
+
+const brief: ContentBrief = {
+  fetchedAt: Date.now(),
+  weather: null,
+  forecasts: [
+    {
+      place: "Kelowna",
+      tempC: -3,
+      feelsC: -6,
+      code: 73,
+      summary: "snow",
+      windKmh: 12,
+      precipMm: 0,
+      todayMax: 1,
+      todayMin: -5,
+      precipProb: 40,
+      sunrise: "",
+      sunset: "2026-12-05T16:05",
+      tomorrowSummary: "partly cloudy",
+      tomorrowMax: 2,
+      tomorrowMin: -4,
+    },
+  ],
+  roads: [story({ title: "Slippery sections on Highway 97C", url: "https://example/97c", source: "DriveBC", place: "Highway 97C", summary: "Slippery sections near Pennask." })],
+  news: [story({ title: "Council approves the new park", url: "https://example/park", source: "Castanet" })],
+  events: [story({ title: "Saturday market returns downtown", url: "https://example/market", source: "Kelowna Now" })],
+  sports: [story({ title: "Rockets win 4-2 at Prospera Place", url: "https://example/rockets", source: "Castanet Sports" })],
+  wider: [story({ title: "BC Hydro applying to raise residential rates", url: "https://example/hydro", source: "CBC British Columbia", scope: "provincial", place: "B.C." })],
+  newsStale: false,
+  errors: [],
+};
+
+describe("update rotation", () => {
+  it("cycles categories and does not repeat a story in the same window", () => {
+    let aired = { items: [] as ReturnType<typeof markAired>, last: null as string | null, phrase: 0 };
+    const lines: string[] = [];
+    const categories: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const pick = pickUpdate({
+        brief,
+        aired: aired.items,
+        lastCategory: aired.last,
+        lastSongTitle: "Vineyard Road",
+        phraseIndex: aired.phrase,
+        now: new Date("2026-12-05T19:20:00Z"),
+        timeZone: "America/Vancouver",
+        hostName: "Riley",
+      });
+      lines.push(pick.script);
+      categories.push(pick.category);
+      if (pick.category !== "backsell") aired.last = pick.category;
+      aired.phrase += 1;
+      for (const item of pick.aired) aired.items = markAired(aired.items, item.id, item.fingerprint);
+    }
+    assert.deepEqual(categories.slice(0, 5), ["roads", "weather", "local", "events", "wider"]);
+    assert.ok(categories[5] === "events" || categories[5] === "backsell");
+    assert.equal(new Set(lines).size, 6);
+    assert.match(lines[0]!, /Highway 97C|DriveBC|Slippery/);
+    assert.match(lines[1]!, /Kelowna/i);
+    assert.match(lines[2]!, /new park/);
+    assert.doesNotMatch(lines.join(" "), /confirmed brief|won't guess|I checked/i);
+    const seventh = pickUpdate({
+      brief,
+      aired: aired.items,
+      lastCategory: aired.last,
+      lastSongTitle: "Vineyard Road",
+      phraseIndex: aired.phrase,
+      now: new Date("2026-12-05T19:20:00Z"),
+      timeZone: "America/Vancouver",
+      hostName: "Riley",
+    });
+    assert.equal(seventh.category, "backsell");
+    assert.match(seventh.script, /Vineyard Road/);
+  });
+});

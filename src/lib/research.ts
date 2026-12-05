@@ -133,7 +133,7 @@ function weatherNotes(query: string, brief: ContentBrief): ResearchNote[] {
 }
 
 export async function researchTopic(query: string, brief: ContentBrief): Promise<ResearchNote[]> {
-  const local = matchStories(query, [...brief.news, ...brief.events, ...brief.sports]);
+  const local = matchStories(query, [...brief.roads, ...brief.news, ...brief.events, ...brief.sports, ...brief.wider]);
   const notes = [...local, ...weatherNotes(query, brief)];
   // Conditions questions should stay on local road and weather facts, not a generic encyclopedia summary.
   if (!isConditionsQuery(query)) {

@@ -20,11 +20,13 @@ import {
   type BanterTheme,
   type ScriptContext,
 } from "@/lib/script";
+import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
+import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/tts";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
-const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 6;
+const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "song"] as const;
+const VERSION = 7;
 // Clip-mode players poll while audible. Stream listeners drop as soon as the socket closes.
 const LISTENER_TTL_MS = 60_000;
 // A host break nobody heard is not generated. This is the length the schedule
@@ -33,7 +35,7 @@ const SKIPPED_TALK_MS = 40_000;
 const MAX_CATCHUP_MS = 7 * 24 * 3600_000;
 const MAX_CATCHUP_STEPS = 8000;
 
-type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request";
+type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request" | "update";
 
 type Choice = {
   origin: "library" | "fallback";
@@ -73,6 +75,7 @@ type Persisted = {
   lastBanterTheme: BanterTheme | null;
   jingleIndex: number;
   fallbackIndex: number;
+  lastSongTitle?: string | null;
 };
 
 function statePath() {
@@ -98,6 +101,7 @@ class Station {
   private lastBanterTheme: BanterTheme | null = null;
   private jingleIndex = 0;
   private fallbackIndex = 0;
+  private aired: AiredLog = loadAired();
   private requests: ListenerRequest[] = [];
   private recent: ListenerRequest[] = [];
   private hits = new Map<string, number[]>();
@@ -198,6 +202,8 @@ class Station {
       this.lastBanterTheme = saved.lastBanterTheme ?? null;
       this.jingleIndex = saved.jingleIndex ?? 0;
       this.fallbackIndex = saved.fallbackIndex ?? 0;
+      this.aired = loadAired();
+      if (saved.lastSongTitle) this.aired.lastSongTitle = saved.lastSongTitle;
       console.log(`[radio] schedule restored: ${kept.length} segments, runs to ${new Date(this.scheduledUntil()).toISOString()}`);
     } catch (error) {
       console.error("[radio] could not restore schedule", error);
@@ -217,6 +223,7 @@ class Station {
         lastBanterTheme: this.lastBanterTheme,
         jingleIndex: this.jingleIndex,
         fallbackIndex: this.fallbackIndex,
+        lastSongTitle: this.aired.lastSongTitle,
       };
       const file = statePath();
       const text = JSON.stringify(body);
@@ -225,6 +232,7 @@ class Station {
           mkdirSync(path.dirname(file), { recursive: true });
           await writeFile(`${file}.tmp`, text);
           await rename(`${file}.tmp`, file);
+          await saveAired(this.aired);
         } catch (error) {
           console.error("[radio] could not save schedule", error);
         }
@@ -360,7 +368,7 @@ class Station {
     if (slot.kind === "music") {
       const song = Math.max(1000, slot.choice.durationMs);
       if (underrun) {
-        this.segments.push(this.songSegment(slot.choice, base));
+        this.segments.push(this.rememberSong(slot.choice, base));
         return;
       }
       const script =
@@ -370,12 +378,12 @@ class Station {
       if (songStart <= now) {
         // The intro already went by unheard. The song may still be airing.
         this.segments.push(this.skippedSegment("intro", `Introducing ${slot.choice.title}`, base, introMs));
-        this.segments.push(this.songSegment(slot.choice, songStart));
+        this.segments.push(this.rememberSong(slot.choice, songStart));
         return;
       }
       const intro = await this.introSegment(slot.choice, Math.max(base, now));
       this.segments.push(intro);
-      this.segments.push(this.songSegment(slot.choice, intro.startTime + intro.durationMs));
+      this.segments.push(this.rememberSong(slot.choice, intro.startTime + intro.durationMs));
       console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
       return;
     }
@@ -392,7 +400,7 @@ class Station {
     } catch (error) {
       console.error("[radio] talk failed", error);
       const choice = this.fallbackChoice();
-      this.segments.push(this.songSegment(choice, start));
+      this.segments.push(this.rememberSong(choice, start));
     }
   }
 
@@ -424,13 +432,9 @@ class Station {
     if (slot === "id") {
       const jingle = await this.takeJingle();
       if (jingle) return { kind: "jingle", choice: jingle };
+      return { kind: "talk", topic: "update" };
     }
-    if (!catching && (slot === "news" || slot === "events") && depth < ROTATION.length) {
-      const brief = await this.ensureBrief();
-      const items = slot === "news" ? brief.news : brief.events;
-      if (!items.length) return this.takeSlot(depth + 1, catching);
-    }
-    return { kind: "talk", topic: slot };
+    return { kind: "talk", topic: "update" };
   }
 
   private async takeTrack(): Promise<Choice> {
@@ -535,6 +539,11 @@ class Station {
     };
   }
 
+  private rememberSong(choice: Choice, startTime: number): Segment {
+    this.aired.lastSongTitle = choice.title;
+    return this.songSegment(choice, startTime);
+  }
+
   private songSegment(choice: Choice, startTime: number): Segment {
     return {
       id: randomUUID(),
@@ -579,53 +588,82 @@ class Station {
           .map((note) => ({ title: note.text, url: note.url!, source: note.source }));
       }
     }
-    if (active === "news") {
-      stories = brief.news.slice(0, 3).map((story) => ({
-        title: story.title,
-        url: story.url,
-        source: story.source,
-      }));
-    }
-    if (active === "events") {
-      stories = brief.events.slice(0, 3).map((story) => ({
-        title: story.title,
-        url: story.url,
-        source: story.source,
-      }));
-    }
-    if (active === "banter") {
-      ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
-      this.lastBanterTheme = ctx.banterTheme;
-    }
     if (active === "request" && request && !writeRequestScript(ctx)) {
       this.dismissRequest(request.id);
       request = null;
       stories = [];
-      active = "banter";
-      ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
-      this.lastBanterTheme = ctx.banterTheme;
+      active = "update";
       ctx.request = undefined;
     }
-    const draft = writeTalk(active, ctx);
-    const rewritten = active === "id" ? { text: draft } : await maybeRewrite(draft);
+    let draft: string;
+    let title = config.stationName;
+    if (active === "update") {
+      const pick = pickUpdate({
+        brief,
+        aired: this.aired.items,
+        lastCategory: this.aired.lastCategory,
+        lastSongTitle: this.aired.lastSongTitle,
+        phraseIndex: this.aired.phraseIndex,
+        now: ctx.now,
+        timeZone: config.timezone,
+        hostName: config.hostName,
+      });
+      draft = pick.script;
+      title = pick.title;
+      stories = pick.stories
+        .filter((story: { title: string; url: string; source: string }) => story.url)
+        .map((story: { title: string; url: string; source: string }) => ({
+          title: story.title,
+          url: story.url,
+          source: story.source,
+        }));
+      if (pick.category !== "backsell") this.aired.lastCategory = pick.category;
+      this.aired.phraseIndex += 1;
+      for (const item of pick.aired) {
+        this.aired.items = markAired(this.aired.items, item.id, item.fingerprint);
+      }
+    } else if (active === "banter") {
+      ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
+      this.lastBanterTheme = ctx.banterTheme;
+      draft = writeTalk(active, ctx);
+      title = "From the booth";
+    } else {
+      if (active === "news") {
+        stories = brief.news.slice(0, 3).map((story) => ({
+          title: story.title,
+          url: story.url,
+          source: story.source,
+        }));
+      }
+      if (active === "events") {
+        stories = brief.events.slice(0, 3).map((story) => ({
+          title: story.title,
+          url: story.url,
+          source: story.source,
+        }));
+      }
+      draft = writeTalk(active, ctx);
+      const titles: Record<Exclude<TalkTopic, "update">, string> = {
+        id: config.stationName,
+        weather: `${config.city} weather`,
+        news: "Okanagan headlines",
+        events: "Around the valley",
+        banter: "From the booth",
+        request: request ? `Request from ${request.name}` : "From the booth",
+      };
+      title = titles[active];
+    }
+    const rewritten = active === "id" || active === "update" ? { text: draft } : await maybeRewrite(draft);
     const spoken = await this.speak(rewritten.text);
     if (request) {
       const queued = this.requests.find((item) => item.id === request.id);
       if (queued) queued.status = "on-air";
     }
-    const titles: Record<TalkTopic, string> = {
-      id: config.stationName,
-      weather: `${config.city} weather`,
-      news: "Okanagan headlines",
-      events: "Around the valley",
-      banter: "From the booth",
-      request: request ? `Request from ${request.name}` : "From the booth",
-    };
     return {
       id: randomUUID(),
       kind: "talk",
       topic: active,
-      title: titles[active],
+      title,
       script: rewritten.text,
       audioUrl: spoken.audioUrl,
       startTime,
