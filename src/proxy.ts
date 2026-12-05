@@ -35,6 +35,7 @@ export async function proxy(request: NextRequest) {
   const needsListener =
     path.startsWith("/api/now") ||
     path.startsWith("/api/requests") ||
+    path.startsWith("/api/vote") ||
     path.startsWith("/api/media") ||
     path.startsWith("/api/library") ||
     path.startsWith("/music/") ||

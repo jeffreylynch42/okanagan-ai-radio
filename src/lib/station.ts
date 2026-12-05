@@ -24,6 +24,7 @@ import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/tts";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
+import { votableTrackId } from "@/lib/votes";
 
 const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "song"] as const;
 const VERSION = 7;
@@ -793,6 +794,12 @@ class Station {
   }
 
   private publish(segment: Segment): PublicSegment {
+    const trackId = votableTrackId({
+      kind: segment.kind,
+      topic: segment.topic,
+      audioUrl: segment.audioUrl,
+      trackId: segment.track?.trackId,
+    });
     return {
       id: segment.id,
       kind: segment.kind,
@@ -802,7 +809,7 @@ class Station {
       audioUrl: segment.audioUrl,
       startTime: segment.startTime,
       durationMs: segment.durationMs,
-      track: segment.track,
+      track: segment.track ? { ...segment.track, trackId } : null,
       stories: segment.stories,
       request: segment.request ? { name: segment.request.name, text: segment.request.text } : null,
     };
