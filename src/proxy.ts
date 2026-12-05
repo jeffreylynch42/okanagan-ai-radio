@@ -7,6 +7,11 @@ export async function proxy(request: NextRequest) {
     path.startsWith("/_next") ||
     path === "/favicon.ico" ||
     path === "/icon.svg" ||
+    path === "/icon.png" ||
+    path === "/icon-192.png" ||
+    path === "/icon-512.png" ||
+    path.startsWith("/apple-icon") ||
+    path === "/manifest.webmanifest" ||
     path === "/api/auth" ||
     path === "/api/admin/login" ||
     path === "/api/health"
