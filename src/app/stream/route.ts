@@ -22,8 +22,36 @@ export async function GET(request: NextRequest) {
       "icy-name": "Okanagan Radio",
       "icy-genre": "Country",
       "icy-pub": "0",
+      // Default Media Receiver (CC1AD845) fetches /stream from a gstatic origin, so CORS is required.
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Accept-Encoding, Range",
+      "Access-Control-Expose-Headers": "Content-Type, Accept-Ranges, Content-Length, Content-Range",
     },
   });
   response.cookies.set(VISITOR_COOKIE, visitorId, cookieOptions(60 * 60 * 24 * 365));
   return response;
+}
+
+const CORS_PREFLIGHT = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept-Encoding, Range",
+  "Access-Control-Max-Age": "86400",
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_PREFLIGHT });
+}
+
+export async function HEAD() {
+  return new NextResponse(null, {
+    status: 200,
+    headers: {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+      "Accept-Ranges": "none",
+      ...CORS_PREFLIGHT,
+    },
+  });
 }

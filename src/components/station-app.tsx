@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { PublicSegment, PublicState } from "@/lib/types";
+import { CastButton, endCastSession } from "@/components/cast-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -143,6 +144,9 @@ export function StationApp() {
   const spokenRef = useRef<string | null>(null);
   const autoTried = useRef(false);
   const stationNameRef = useRef("Okanagan Radio");
+  const castingRef = useRef(false);
+  const resumeAfterCastRef = useRef(false);
+  const [casting, setCasting] = useState(false);
 
   const els = useCallback(() => {
     const a = audioA.current;
@@ -230,7 +234,7 @@ export function StationApp() {
   // at its live offset, with the next one loaded and waiting on the other element.
   const tick = useCallback(
     (force = false) => {
-      if (!joinedRef.current || modeRef.current !== "clips") return;
+      if (castingRef.current || !joinedRef.current || modeRef.current !== "clips") return;
       const t = liveNowMs();
       const segment = segmentAt(t);
       const { active, idle } = els();
@@ -301,6 +305,7 @@ export function StationApp() {
 
   const playStream = useCallback(
     async (fresh: boolean) => {
+      if (castingRef.current) return;
       const audio = streamAudio.current;
       if (!audio) throw new Error("stream");
       audio.volume = 1;
@@ -365,6 +370,33 @@ export function StationApp() {
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     void pull(false);
   }, [pull]);
+
+  const stopLocalAudio = useCallback(() => {
+    const stream = streamAudio.current;
+    if (stream) {
+      stream.pause();
+      stream.removeAttribute("src");
+      stream.load();
+    }
+    audioA.current?.pause();
+    audioB.current?.pause();
+    stopSpeech();
+  }, []);
+
+  const onCastStart = useCallback(() => {
+    resumeAfterCastRef.current = joinedRef.current;
+    castingRef.current = true;
+    setCasting(true);
+    stopLocalAudio();
+  }, [stopLocalAudio]);
+
+  const onCastEnd = useCallback(() => {
+    const shouldResume = resumeAfterCastRef.current;
+    resumeAfterCastRef.current = false;
+    castingRef.current = false;
+    setCasting(false);
+    if (shouldResume) void join(true);
+  }, [join]);
 
   useEffect(() => {
     fetch("/api/auth", { cache: "no-store" })
@@ -450,7 +482,7 @@ export function StationApp() {
   // Back from a sleeping tab, a dropped connection, or a lock screen: jump to live.
   useEffect(() => {
     const resync = () => {
-      if (!joinedRef.current) return;
+      if (!joinedRef.current || castingRef.current) return;
       void pull(true)
         .then(() => {
           if (modeRef.current === "clips") tick(true);
@@ -515,7 +547,7 @@ export function StationApp() {
     const audio = streamAudio.current;
     if (!audio) return;
     const onError = () => {
-      if (!joinedRef.current || modeRef.current !== "stream") return;
+      if (castingRef.current || !joinedRef.current || modeRef.current !== "stream") return;
       if (document.visibilityState !== "visible") return;
       streamTries.current += 1;
       if (streamTries.current <= 2) {
@@ -531,7 +563,7 @@ export function StationApp() {
     };
     // A live stream never ends. If the server or network closed it, reconnect right away.
     const onEnded = () => {
-      if (!joinedRef.current || modeRef.current !== "stream") return;
+      if (castingRef.current || !joinedRef.current || modeRef.current !== "stream") return;
       void playStream(true).catch(() => undefined);
     };
     audio.addEventListener("error", onError);
@@ -542,7 +574,7 @@ export function StationApp() {
     let lastTime = -1;
     let frozenTicks = 0;
     const watchdog = window.setInterval(() => {
-      if (!joinedRef.current || modeRef.current !== "stream" || audio.paused || audio.ended) {
+      if (castingRef.current || !joinedRef.current || modeRef.current !== "stream" || audio.paused || audio.ended) {
         frozenTicks = 0;
         lastTime = -1;
         return;
@@ -577,8 +609,17 @@ export function StationApp() {
   useEffect(() => {
     if (joined && streamMode && heardSegment) updateMediaSession(heardSegment);
   }, [joined, streamMode, heardSegment, updateMediaSession]);
-  const onPlay = () => void join(true);
-  const onPause = leave;
+  const onPlay = () => {
+    if (castingRef.current) return;
+    void join(true);
+  };
+  const onPause = () => {
+    if (castingRef.current) {
+      resumeAfterCastRef.current = false;
+      endCastSession();
+    }
+    leave();
+  };
 
   async function onUnlock(event: FormEvent) {
     event.preventDefault();
@@ -701,6 +742,7 @@ export function StationApp() {
           <PlayerCard
             gate={gate}
             playing={playing}
+            casting={casting}
             error={error}
             segment={segment}
             progress={progress}
@@ -708,6 +750,8 @@ export function StationApp() {
             onPlay={() => void onPlay()}
             onPause={onPause}
             onRetry={() => void join(false)}
+            onCastStart={onCastStart}
+            onCastEnd={onCastEnd}
           />
         )}
 
@@ -818,6 +862,7 @@ export function StationApp() {
 function PlayerCard({
   gate,
   playing,
+  casting,
   error,
   segment,
   progress,
@@ -825,9 +870,12 @@ function PlayerCard({
   onPlay,
   onPause,
   onRetry,
+  onCastStart,
+  onCastEnd,
 }: {
   gate: "checking" | "locked" | "open";
   playing: boolean;
+  casting: boolean;
   error: string | null;
   segment: PublicSegment | null;
   progress: number;
@@ -835,23 +883,38 @@ function PlayerCard({
   onPlay: () => void;
   onPause: () => void;
   onRetry: () => void;
+  onCastStart: () => void;
+  onCastEnd: () => void;
 }) {
   const elapsed = segment ? segment.durationMs * progress : 0;
   return (
     <div className="station-card relative overflow-hidden p-5 sm:p-7">
       <div className="mb-6 flex items-center gap-3">
-        <span className={`h-2.5 w-2.5 rounded-full ${playing ? "bg-primary" : "bg-white/30"}`} />
+        <span className={`h-2.5 w-2.5 rounded-full ${playing || casting ? "bg-primary" : "bg-white/30"}`} />
         <span className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
-          {gate === "checking" ? "Tuning in" : playing ? "Live" : segment ? "On the air" : "Ready"}
+          {gate === "checking"
+            ? "Tuning in"
+            : casting
+              ? "On your speaker"
+              : playing
+                ? "Live"
+                : segment
+                  ? "On the air"
+                  : "Ready"}
         </span>
-        {playing ? (
-          <span className="ml-auto flex h-4 items-end gap-1" aria-hidden>
-            <span className="eq-bar h-full w-1 rounded-full bg-primary" />
-            <span className="eq-bar h-full w-1 rounded-full bg-primary" />
-            <span className="eq-bar h-full w-1 rounded-full bg-primary" />
-            <span className="eq-bar h-full w-1 rounded-full bg-primary" />
-          </span>
-        ) : null}
+        <span className="ml-auto flex items-center gap-3">
+          {playing && !casting ? (
+            <span className="flex h-4 items-end gap-1" aria-hidden>
+              <span className="eq-bar h-full w-1 rounded-full bg-primary" />
+              <span className="eq-bar h-full w-1 rounded-full bg-primary" />
+              <span className="eq-bar h-full w-1 rounded-full bg-primary" />
+              <span className="eq-bar h-full w-1 rounded-full bg-primary" />
+            </span>
+          ) : null}
+          {gate === "open" ? (
+            <CastButton onSessionStart={onCastStart} onSessionEnd={onCastEnd} />
+          ) : null}
+        </span>
       </div>
 
       <div className="flex items-center gap-5">

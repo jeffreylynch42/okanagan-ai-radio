@@ -73,3 +73,11 @@ body {
     transform: scaleY(0.7);
   }
 }
+
+.cast-launcher google-cast-launcher {
+  display: block;
+  width: 2rem;
+  height: 2rem;
+  --connected-color: #e8a15a;
+  --disconnected-color: #f3e6d4;
+}
