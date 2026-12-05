@@ -36,6 +36,7 @@ export async function proxy(request: NextRequest) {
     path.startsWith("/api/now") ||
     path.startsWith("/api/requests") ||
     path.startsWith("/api/vote") ||
+    path.startsWith("/api/callin") ||
     path.startsWith("/api/media") ||
     path.startsWith("/api/library") ||
     path.startsWith("/music/") ||
