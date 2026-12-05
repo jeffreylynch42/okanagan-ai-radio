@@ -29,6 +29,9 @@ export async function proxy(request: NextRequest) {
 
   if (path.startsWith("/admin")) return NextResponse.next();
 
+  // The Cast receiver may preflight /stream without the listener cookie.
+  if (request.method === "OPTIONS" && path === "/stream") return NextResponse.next();
+
   const needsListener =
     path.startsWith("/api/now") ||
     path.startsWith("/api/requests") ||
