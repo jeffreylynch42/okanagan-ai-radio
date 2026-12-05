@@ -95,6 +95,8 @@ class Broadcast {
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.clients.set(id, { controller, unlisten });
+        // Start (or restart) the timeline first: a first listener must not read a clock that is not set.
+        this.ensureRunning();
         const burst = this.ring.burst();
         // Safari sends a probe request for the same URL and aborts it. Each request is its own
         // connection (id is unique); the page's sid only picks where the start time is stored, and the

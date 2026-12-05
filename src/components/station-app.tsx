@@ -418,7 +418,7 @@ export function StationApp() {
         bufferedMsRef.current = smooth;
         const start = streamStartRef.current;
         let shift: number;
-        if (start && start.sid === streamSid) {
+        if (start && start.sid === streamSid && start.ms > 1e12) {
           const heardMs = start.ms + audio.currentTime * 1000;
           shift = heardMs - (Date.now() + skewRef.current);
         } else {
