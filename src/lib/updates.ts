@@ -1,4 +1,4 @@
-import { isFresh, storyFingerprint, storyId, type AiredItem } from "@/lib/aired";
+import { isFresh, isFreshStory, storyFingerprint, storyId, type AiredItem, type AiredMark } from "@/lib/aired";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
 import { firstSentence, hasFluff, ON_AIR_NAME, spoken, spokenConditions, tempPhrase } from "@/lib/script";
@@ -13,7 +13,7 @@ export type UpdatePick = {
   title: string;
   script: string;
   stories: Story[];
-  aired: { id: string; fingerprint: string }[];
+  aired: AiredMark[];
 };
 
 export function nextCategory(last: string | null): UpdateCategory {
@@ -69,7 +69,17 @@ function weatherLine(place: string, weather: WeatherBrief) {
 function usableStory(story: Story, aired: AiredItem[], now: number) {
   if (!story.title.trim()) return false;
   if (hasFluff(`${story.title} ${story.summary ?? ""}`)) return false;
-  return isFresh(aired, storyId(story), storyFingerprint(story), now);
+  return isFreshStory(aired, story, now);
+}
+
+function storyMark(story: Story): AiredMark {
+  return {
+    id: storyId(story),
+    fingerprint: storyFingerprint(story),
+    title: story.title,
+    summary: story.summary,
+    source: story.source,
+  };
 }
 
 export function pickUpdate(input: {
@@ -88,18 +98,28 @@ export function pickUpdate(input: {
   const order = UPDATE_CATEGORIES.map((_, step) => UPDATE_CATEGORIES[(startIndex + step) % UPDATE_CATEGORIES.length]!);
   const hello = opener(input.phraseIndex, input.now, input.timeZone, input.hostName);
 
-  for (const category of order) {
+  const tryCategory = (category: (typeof UPDATE_CATEGORIES)[number]) => {
     const picked = pickInCategory(category, input.brief, input.aired, now);
-    if (!picked) continue;
+    if (!picked) return null;
     const script = `${hello} ${picked.line}`.replace(/\s+/g, " ").trim();
-    if (hasFluff(script)) continue;
+    if (hasFluff(script)) return null;
     return {
       category,
       title: picked.title,
       script,
       stories: picked.stories,
       aired: picked.aired,
-    };
+    } satisfies UpdatePick;
+  };
+
+  for (const category of order) {
+    if (category === input.lastCategory) continue;
+    const picked = tryCategory(category);
+    if (picked) return picked;
+  }
+  if (input.lastCategory && UPDATE_CATEGORIES.includes(input.lastCategory as (typeof UPDATE_CATEGORIES)[number])) {
+    const again = tryCategory(input.lastCategory as (typeof UPDATE_CATEGORIES)[number]);
+    if (again) return again;
   }
 
   const clock = spokenClock(input.now, input.timeZone);
@@ -133,7 +153,7 @@ function firstStory(stories: Story[], aired: AiredItem[], now: number, fallbackT
     title: story.title || fallbackTitle,
     line: factFromStory(story),
     stories: [story],
-    aired: [{ id: storyId(story), fingerprint: storyFingerprint(story) }],
+    aired: [storyMark(story)],
   };
 }
 
@@ -155,7 +175,7 @@ function firstWeather(brief: ContentBrief, aired: AiredItem[], now: number) {
         line: weatherLine(forecast.place, forecast),
         stories: [alert],
         aired: [
-          { id: storyId(alert), fingerprint: storyFingerprint(alert) },
+          storyMark(alert),
           { id: weatherId(forecast.place, new Date(now)), fingerprint: weatherFingerprint(forecast.place, forecast) },
         ],
       };

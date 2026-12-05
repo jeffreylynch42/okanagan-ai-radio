@@ -219,7 +219,7 @@ export function driveBcStories(events: DriveBcEvent[], now = Date.now()): Ranked
       source: "DriveBC",
       place: roadLabel,
       publishedAt: Number.isFinite(updated) ? updated : null,
-      summary: description.replace(/\s+/g, " ").trim().slice(0, 400),
+      summary: description.replace(/\s+/g, " ").replace(/\bLast update:.*$/i, "").trim().slice(0, 400),
       scope: "local",
       tier: "roads",
     });

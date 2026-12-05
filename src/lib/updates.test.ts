@@ -59,7 +59,7 @@ describe("update rotation", () => {
       categories.push(pick.category);
       if (pick.category !== "backsell") aired.last = pick.category;
       aired.phrase += 1;
-      for (const item of pick.aired) aired.items = markAired(aired.items, item.id, item.fingerprint);
+      for (const item of pick.aired) aired.items = markAired(aired.items, item);
     }
     assert.deepEqual(categories.slice(0, 5), ["roads", "weather", "local", "events", "wider"]);
     assert.ok(categories[5] === "events" || categories[5] === "backsell");
@@ -80,5 +80,43 @@ describe("update rotation", () => {
     });
     assert.equal(seventh.category, "backsell");
     assert.match(seventh.script, /Vineyard Road/);
+  });
+});
+
+describe("update rotation", () => {
+  it("does not air a reworded road story or the same category twice when others are fresh", () => {
+    const full: ContentBrief = {
+      ...brief,
+      roads: [
+        story({ title: "Slippery sections between Pennask Summit and Loon Lake Road on Highway 97C", url: "https://example/97c-a", source: "DriveBC", place: "Highway 97C", summary: "Slippery sections near Pennask." }),
+        story({ title: "Slippery sections between Loon Lake Road (34 miles west of Pennask Summit) and Aspen Grove on Highway 97C", url: "https://example/97c-b", source: "DriveBC", place: "Highway 97C", summary: "Slippery sections near Loon Lake." }),
+        story({ title: "Slippery sections between Exit 286 and Helmer Road on Highway 5", url: "https://example/hwy5", source: "DriveBC", place: "Highway 5", summary: "Slippery sections on the Coquihalla." }),
+      ],
+    };
+    let items: ReturnType<typeof markAired> = [];
+    let last: string | null = null;
+    const picks: { category: string; title: string }[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const pick = pickUpdate({
+        brief: full,
+        aired: items,
+        lastCategory: last,
+        lastSongTitle: "Vineyard Road",
+        phraseIndex: i,
+        now: new Date("2026-12-05T19:20:00Z"),
+        timeZone: "America/Vancouver",
+        hostName: "Riley",
+      });
+      picks.push({ category: pick.category, title: pick.title });
+      if (pick.category !== "backsell") last = pick.category;
+      for (const item of pick.aired) items = markAired(items, item);
+    }
+    const titles = picks.map((item) => item.title);
+    assert.equal(titles.filter((title) => /97C|Pennask|Loon Lake/.test(title)).length, 1);
+    assert.ok(titles.some((title) => /Highway 5|Helmer|Coquihalla/.test(title)));
+    for (let i = 1; i < picks.length; i += 1) {
+      if (picks[i]!.category === "backsell") continue;
+      assert.notEqual(picks[i]!.category, picks[i - 1]!.category);
+    }
   });
 });

@@ -620,7 +620,7 @@ class Station {
       if (pick.category !== "backsell") this.aired.lastCategory = pick.category;
       this.aired.phraseIndex += 1;
       for (const item of pick.aired) {
-        this.aired.items = markAired(this.aired.items, item.id, item.fingerprint);
+        this.aired.items = markAired(this.aired.items, item);
       }
     } else if (active === "banter") {
       ctx.banterTheme = nextBanterTheme(ctx.now, ctx.timeZone, brief, this.lastBanterTheme);
