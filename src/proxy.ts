@@ -6,7 +6,7 @@ export async function proxy(request: NextRequest) {
   if (
     path.startsWith("/_next") ||
     path === "/favicon.ico" ||
-    path === "/icon.svg" ||
+    path === "/logo.jpg" ||
     path === "/icon.png" ||
     path === "/icon-192.png" ||
     path === "/icon-512.png" ||

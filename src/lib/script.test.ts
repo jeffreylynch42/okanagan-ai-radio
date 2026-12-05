@@ -92,14 +92,11 @@ describe("scripts", () => {
 
     const script = writeLibraryIntro({
       title: "Lake Light",
-      artist: "Jeff Lynch",
-      credit: "Made with Suno",
-      description: "A slow one about Knox Mountain after dark.",
+      description: "A slow one about Knox Mountain after dark. Original song made with Suno by Jeff Lynch.",
     });
     assert.match(script, /Lake Light/);
-    assert.match(script, /Jeff Lynch/);
     assert.match(script, /Knox Mountain/);
-    assert.match(script, /Made with Suno/);
+    assert.doesNotMatch(script, /Jeff Lynch|Suno|made with|original song/i);
     assert.doesNotMatch(script, /royalty-free/);
   });
 

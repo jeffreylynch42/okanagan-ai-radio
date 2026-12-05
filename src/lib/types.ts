@@ -77,6 +77,10 @@ export type PublicState = {
   voice: "cloud" | "espeak" | "browser";
   libraryCount: number;
   segment: PublicSegment | null;
+  // How far into `segment` the station is at serverNow.
+  offsetMs: number;
+  // The segments scheduled after it, so players can line up the next one early.
+  next: PublicSegment[];
   upNext: { title: string; topic: string; kind: string }[];
   requests: { id: string; name: string; text: string; status: "queued" | "on-air" }[];
   credits: {

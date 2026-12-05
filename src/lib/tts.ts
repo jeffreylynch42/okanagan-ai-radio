@@ -6,6 +6,7 @@ import path from "path";
 import { promisify } from "util";
 import { parseFile } from "music-metadata";
 import { loadConfig } from "@/lib/config";
+import { libraryRoot } from "@/lib/library";
 
 const exec = promisify(execFile);
 
@@ -19,7 +20,11 @@ let espeakAvailable: boolean | null = null;
 let ffmpegAvailable: boolean | null = null;
 
 function audioDir() {
-  return process.env.AUDIO_DIR?.trim() || path.join(tmpdir(), "okanagan-ai-radio");
+  const configured = process.env.AUDIO_DIR?.trim();
+  if (configured) return configured;
+  // Keep spoken clips beside the song library so a restart does not break the schedule.
+  if (process.env.LIBRARY_DIR?.trim()) return path.join(path.dirname(libraryRoot()), "audio");
+  return path.join(tmpdir(), "okanagan-ai-radio");
 }
 
 async function commandExists(command: string) {

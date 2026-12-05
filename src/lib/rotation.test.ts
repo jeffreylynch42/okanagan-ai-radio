@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chooseTrackIndex, familySpacing, songFamily } from "./rotation";
+import { chooseTrackIndex, emptyBag, familySpacing, songFamily, takeFromBag } from "./rotation";
 
 describe("songFamily", () => {
   it("strips common version suffixes and ignores case", () => {
@@ -73,5 +73,48 @@ describe("rotation spacing", () => {
     assert.equal(songFamily(adjacent[first]!.title), "lake okanagan summer");
     const second = chooseTrackIndex(adjacent, first + 1, [songFamily(adjacent[first]!.title)]);
     assert.equal(songFamily(adjacent[second]!.title), "ogopogo there you go");
+  });
+});
+
+describe("deterministic shuffle bag", () => {
+  const library = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, title: `Song ${id}` }));
+
+  function run(tracks: { id: string; title: string }[], count: number) {
+    let bag = emptyBag();
+    const recent: string[] = [];
+    const order: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const next = takeFromBag(tracks, bag, recent)!;
+      bag = next.bag;
+      order.push(next.id);
+      recent.push(songFamily(tracks.find((t) => t.id === next.id)!.title));
+    }
+    return order;
+  }
+
+  it("is repeatable and never plays the same song twice in a row", () => {
+    const first = run(library, 60);
+    assert.deepEqual(first, run(library, 60));
+    for (let i = 1; i < first.length; i += 1) assert.notEqual(first[i], first[i - 1]);
+  });
+
+  it("plays every song once per cycle", () => {
+    const order = run(library, 12);
+    assert.deepEqual([...order.slice(0, 6)].sort(), ["a", "b", "c", "d", "e", "f"]);
+    assert.deepEqual([...order.slice(6)].sort(), ["a", "b", "c", "d", "e", "f"]);
+  });
+
+  it("slots a new upload into the rotation", () => {
+    let bag = emptyBag();
+    const first = takeFromBag(library, bag, [])!;
+    bag = first.bag;
+    const more = [...library, { id: "z", title: "Brand New" }];
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i += 1) {
+      const next = takeFromBag(more, bag, [])!;
+      bag = next.bag;
+      seen.add(next.id);
+    }
+    assert.ok(seen.has("z"));
   });
 });

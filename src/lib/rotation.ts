@@ -56,3 +56,84 @@ export function chooseTrackIndex(
 
   return start;
 }
+
+export type TrackBag = {
+  cycle: number;
+  queue: string[];
+  done: string[];
+};
+
+export function emptyBag(): TrackBag {
+  return { cycle: 0, queue: [], done: [] };
+}
+
+function hashSeed(text: string) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function seededRandom(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function shuffleSeeded<T>(items: T[], seed: number) {
+  const out = [...items];
+  const random = seededRandom(seed);
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+
+/**
+ * Deterministic shuffle bag. Every song plays once per cycle in a seeded random
+ * order, new uploads are slotted into the current cycle, and the same song (or a
+ * version of it) is never picked right after itself.
+ */
+export function takeFromBag(
+  tracks: { id: string; title: string }[],
+  bag: TrackBag,
+  recentFamilies: string[],
+): { id: string; bag: TrackBag } | null {
+  if (!tracks.length) return null;
+  const known = new Set(tracks.map((track) => track.id));
+  let queue = bag.queue.filter((id) => known.has(id));
+  let done = bag.done.filter((id) => known.has(id));
+  let cycle = bag.cycle;
+
+  const placed = new Set([...queue, ...done]);
+  for (const track of tracks) {
+    if (placed.has(track.id)) continue;
+    const random = seededRandom(hashSeed(`${track.id}:${cycle}`));
+    queue.splice(Math.floor(random() * (queue.length + 1)), 0, track.id);
+  }
+
+  if (!queue.length) {
+    cycle += 1;
+    done = [];
+    queue = shuffleSeeded(
+      tracks.map((track) => track.id).sort(),
+      hashSeed(`okanagan-radio:${cycle}`),
+    );
+  }
+
+  const byId = new Map(tracks.map((track) => [track.id, track]));
+  const candidates = queue.map((id) => byId.get(id)!);
+  const pick = candidates[chooseTrackIndex(candidates, 0, recentFamilies)]!;
+  return {
+    id: pick.id,
+    bag: { cycle, queue: queue.filter((id) => id !== pick.id), done: [...done, pick.id] },
+  };
+}

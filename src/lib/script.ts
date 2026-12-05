@@ -57,16 +57,21 @@ function firstSentence(value: string) {
   return sentence(match?.[0] ?? text);
 }
 
-export function writeLibraryIntro(track: SongIntro) {
-  const title = spoken(track.title);
-  const lines: string[] = [];
-  if (track.artist.trim()) {
-    lines.push(`Next from the library: ${title}, from ${spoken(track.artist)}.`);
-  } else {
-    lines.push(`Next from the library: ${title}.`);
-  }
-  if (track.description.trim()) lines.push(sentence(track.description));
-  if (track.credit.trim()) lines.push(sentence(track.credit));
+// Who made a song is never said on air. Drop any sentence of a description that does.
+const CREDIT_WORDS = /\b(suno|made (?:by|with|using)|created (?:by|with|using)|written by|produced by|performed by|generated|original song|jeff lynch|ai[- ]made|ai[- ]generated)\b/i;
+
+export function cleanDescription(description: string) {
+  const sentences = description.replace(/\s+/g, " ").trim().match(/[^.!?]+[.!?]*/g) ?? [];
+  return sentences
+    .map((part) => part.trim())
+    .filter((part) => part && !CREDIT_WORDS.test(part))
+    .join(" ");
+}
+
+export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">) {
+  const lines = [`Next up: ${spoken(track.title)}.`];
+  const description = cleanDescription(track.description);
+  if (description) lines.push(sentence(description));
   return lines.join(" ");
 }
 

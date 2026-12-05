@@ -8,6 +8,7 @@ If the draft explains why something matters to listeners, keep that reason; do n
 Do not add summer, lake, beach, boat, or patio imagery unless the draft already has it.
 Match the season and topics already in the draft. Do not steer every break toward summer in the Okanagan.
 If the draft says you do not know, keep that honesty.
+Never say who made, wrote, performed, or generated a song, and never mention Suno or AI music tools. Introduce songs by title only.
 Output only the words to speak.`;
 
 export function wordCount(value: string) {
@@ -22,6 +23,7 @@ export function rewriteAcceptable(draft: string, output: string) {
   const text = output.trim();
   if (!text) return false;
   if (/https?:\/\//i.test(text) || /as an ai/i.test(text)) return false;
+  if (/\bsuno\b/i.test(text) && !/\bsuno\b/i.test(draft)) return false;
   const draftWords = wordCount(draft);
   const outWords = wordCount(text);
   if (outWords > draftWords * 1.7 + 12) return false;

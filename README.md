@@ -1,6 +1,6 @@
 # Okanagan AI Radio
 
-A friends-only internet radio station for Jeff Lynch in Kelowna. People open one link, hit play, and hear the same station: a host reads local headlines, Kelowna weather, and listener requests, then introduces songs from a library you fill yourself.
+A friends-only internet radio station for Jeff Lynch in Kelowna. People open one link and hear the same station, live: a host reads local headlines, Kelowna weather, and listener requests, then introduces songs from a library you fill yourself.
 
 It is not an FM broadcast and it does not play commercial catalog music.
 
@@ -173,3 +173,12 @@ Any other Node host works the same way: `npm ci && npm run build && npm start`, 
 ## Later
 
 Text-in from a phone, or a request from another assistant, can call the same queue the web form uses (`POST /api/requests` with `text` and optional `name`). That hook is not built. FM, commercial music, and a Suno integration are out of scope.
+
+
+## Live schedule
+
+The station is one continuous timeline kept on the server (`schedule.json`, next to the song library on the disk). Whenever someone tunes in, the server works out what is on the air right now and how far into it we are, so everyone hears the same thing at the same moment. `GET /api/now?live=1` returns `segment`, `offsetMs`, and the `next` segments; the player starts at that offset and lines up the next clip so tracks change with no gap.
+
+Nothing is spoken while nobody listens. Slots that go by unheard are booked on the clock (songs at their real length, host breaks as short quiet placeholders), then the segment that is airing when a listener arrives is built for real. Speech cost stays tied to listening time, and spoken clips are cached on disk by text.
+
+Songs play in a seeded shuffle: every song once per cycle, never the same song (or another version of it) back to back. New uploads join the current cycle automatically. Songs from the library are shown and announced by title only.

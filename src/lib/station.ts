@@ -1,13 +1,17 @@
 import { randomUUID } from "crypto";
+import { mkdirSync, readFileSync, existsSync } from "fs";
+import { rename, writeFile } from "fs/promises";
+import path from "path";
 import { loadConfig } from "@/lib/config";
 import { emptyBrief, fetchBrief } from "@/lib/content";
 import { FALLBACK_TRACKS, fallbackCredits, type FallbackTrack } from "@/lib/fallback-music";
-import { listTracks, trackExists, type LibraryTrack } from "@/lib/library";
+import { libraryRoot, listTracks, trackExists, type LibraryTrack } from "@/lib/library";
 import { maybeRewrite } from "@/lib/llm";
 import { reviewSubmission } from "@/lib/review";
 import { researchTopic } from "@/lib/research";
-import { chooseTrackIndex, songFamily } from "@/lib/rotation";
+import { emptyBag, songFamily, takeFromBag, type TrackBag } from "@/lib/rotation";
 import {
+  cleanDescription,
   nextBanterTheme,
   writeFallbackIntro,
   writeLibraryIntro,
@@ -15,12 +19,18 @@ import {
   type BanterTheme,
   type ScriptContext,
 } from "@/lib/script";
-import { availableVoice, estimateSpeechMs, synthesize } from "@/lib/tts";
+import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/tts";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
 const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 3;
-const LISTENER_TTL_MS = 90_000;
+const VERSION = 4;
+// A tab on a locked phone may only poll once a minute, so be generous.
+const LISTENER_TTL_MS = 180_000;
+// A host break nobody heard is not generated. This is the length the schedule
+// books for it so the clock keeps running while the station is unattended.
+const SKIPPED_TALK_MS = 40_000;
+const MAX_CATCHUP_MS = 7 * 24 * 3600_000;
+const MAX_CATCHUP_STEPS = 8000;
 
 type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request";
 
@@ -49,7 +59,24 @@ type Segment = {
   track: PublicTrack | null;
   stories: { title: string; url: string; source: string }[];
   request: { id: string; name: string; text: string } | null;
+  // A break that aired while nobody was listening. Booked on the clock, never spoken.
+  skipped?: boolean;
 };
+
+type Persisted = {
+  v: 1;
+  segments: Segment[];
+  rotationIndex: number;
+  bag: TrackBag;
+  recentSongFamilies: string[];
+  lastBanterTheme: BanterTheme | null;
+  jingleIndex: number;
+  fallbackIndex: number;
+};
+
+function statePath() {
+  return path.join(path.dirname(libraryRoot()), "schedule.json");
+}
 
 type ListenerRequest = {
   id: string;
@@ -63,7 +90,9 @@ type ListenerRequest = {
 class Station {
   private segments: Segment[] = [];
   private rotationIndex = 0;
-  private libraryIndex = 0;
+  private bag: TrackBag = emptyBag();
+  private persistTimer: NodeJS.Timeout | null = null;
+  private persistChain: Promise<void> = Promise.resolve();
   private recentSongFamilies: string[] = [];
   private lastBanterTheme: BanterTheme | null = null;
   private jingleIndex = 0;
@@ -80,6 +109,7 @@ class Station {
 
   start() {
     if (this.timer) return;
+    this.load();
     void availableVoice().then((voice) => {
       if (!this.lastEngine) this.lastEngine = voice;
     });
@@ -92,6 +122,64 @@ class Station {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  private load() {
+    try {
+      const file = statePath();
+      if (!existsSync(file)) return;
+      const saved = JSON.parse(readFileSync(file, "utf8")) as Persisted;
+      if (saved.v !== 1 || !Array.isArray(saved.segments)) return;
+      const now = Date.now();
+      const kept: Segment[] = [];
+      for (const segment of saved.segments) {
+        const end = segment.startTime + segment.durationMs;
+        const media = segment.audioUrl?.startsWith("/api/media/")
+          ? mediaPath(segment.audioUrl.slice("/api/media/".length))
+          : null;
+        // Spoken clips live on the disk. If one is gone, drop it and everything after it.
+        if (end > now && segment.audioUrl?.startsWith("/api/media/") && (!media || !existsSync(media))) break;
+        kept.push(segment);
+      }
+      this.segments = kept;
+      this.rotationIndex = saved.rotationIndex ?? 0;
+      this.bag = saved.bag ?? emptyBag();
+      this.recentSongFamilies = saved.recentSongFamilies ?? [];
+      this.lastBanterTheme = saved.lastBanterTheme ?? null;
+      this.jingleIndex = saved.jingleIndex ?? 0;
+      this.fallbackIndex = saved.fallbackIndex ?? 0;
+      console.log(`[radio] schedule restored: ${kept.length} segments, runs to ${new Date(this.scheduledUntil()).toISOString()}`);
+    } catch (error) {
+      console.error("[radio] could not restore schedule", error);
+    }
+  }
+
+  private schedulePersist() {
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      const body: Persisted = {
+        v: 1,
+        segments: this.segments,
+        rotationIndex: this.rotationIndex,
+        bag: this.bag,
+        recentSongFamilies: this.recentSongFamilies,
+        lastBanterTheme: this.lastBanterTheme,
+        jingleIndex: this.jingleIndex,
+        fallbackIndex: this.fallbackIndex,
+      };
+      const file = statePath();
+      const text = JSON.stringify(body);
+      this.persistChain = this.persistChain.then(async () => {
+        try {
+          mkdirSync(path.dirname(file), { recursive: true });
+          await writeFile(`${file}.tmp`, text);
+          await rename(`${file}.tmp`, file);
+        } catch (error) {
+          console.error("[radio] could not save schedule", error);
+        }
+      });
+    }, 400);
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -176,7 +264,7 @@ class Station {
     if (this.listeners.size === 0) return;
     const current = this.current(now);
     if (!current) {
-      if (this.scheduledUntil() <= now + 250) await this.appendNext(now);
+      if (this.scheduledUntil() <= now + 250) await this.catchUp(now);
       return;
     }
     const end = current.startTime + current.durationMs;
@@ -184,29 +272,69 @@ class Station {
     if (!hasFollow && end - now < 22_000) await this.appendNext(now);
   }
 
+  // The schedule is one continuous timeline. While nobody listens it is not
+  // generated: when someone tunes in, every slot that already went by is booked
+  // in order (songs by their real length, host breaks as quiet placeholders) and
+  // the first slot still airing is built for real. That keeps the same song and
+  // offset for everyone without paying for speech nobody heard.
+  private async catchUp(now: number) {
+    const last = this.scheduledUntil();
+    if (last && now - last > MAX_CATCHUP_MS) this.segments = [];
+    for (let step = 0; step < MAX_CATCHUP_STEPS; step += 1) {
+      await this.appendNext(now);
+      if (this.scheduledUntil() > now + 250) return;
+    }
+  }
+
   private async appendNext(now: number) {
-    const start = Math.max(now, this.scheduledUntil());
-    const underrun = this.segments.length > 0 && start <= now + 800;
-    const slot = await this.takeSlot();
+    try {
+      await this.appendNextInner(now);
+    } finally {
+      this.schedulePersist();
+    }
+  }
+
+  private async appendNextInner(now: number) {
+    const base = this.scheduledUntil() || now;
+    const behind = now - base;
+    const catching = behind > 60_000;
+    const underrun = this.segments.length > 0 && base <= now + 800 && behind < 5_000;
+    const slot = await this.takeSlot(0, catching);
     if (slot.kind === "jingle") {
-      const segment = this.songSegment(slot.choice, start);
+      const segment = this.songSegment(slot.choice, base);
       segment.topic = "id";
       this.segments.push(segment);
       console.log(`[radio] station id "${slot.choice.title}"`);
       return;
     }
     if (slot.kind === "music") {
+      const song = Math.max(1000, slot.choice.durationMs);
       if (underrun) {
-        this.segments.push(this.songSegment(slot.choice, start));
+        this.segments.push(this.songSegment(slot.choice, base));
         return;
       }
-      const intro = await this.introSegment(slot.choice, start);
+      const script =
+        slot.choice.origin === "library" ? writeLibraryIntro(slot.choice) : writeFallbackIntro(slot.choice);
+      const introMs = estimateSpeechMs(script);
+      const songStart = base + introMs;
+      if (songStart <= now) {
+        // The intro already went by unheard. The song may still be airing.
+        this.segments.push(this.skippedSegment("intro", `Introducing ${slot.choice.title}`, base, introMs));
+        this.segments.push(this.songSegment(slot.choice, songStart));
+        return;
+      }
+      const intro = await this.introSegment(slot.choice, Math.max(base, now));
       this.segments.push(intro);
       this.segments.push(this.songSegment(slot.choice, intro.startTime + intro.durationMs));
-      console.log(`[radio] intro+song "${slot.choice.title}"`);
+      console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
       return;
     }
     if (slot.kind !== "talk") return;
+    if (base + SKIPPED_TALK_MS <= now) {
+      this.segments.push(this.skippedSegment(slot.topic, slot.topic, base, SKIPPED_TALK_MS));
+      return;
+    }
+    const start = Math.max(base, now);
     try {
       const talk = await this.talkSegment(slot.topic, start);
       this.segments.push(talk);
@@ -218,7 +346,24 @@ class Station {
     }
   }
 
-  private async takeSlot(depth = 0): Promise<
+  private skippedSegment(topic: string, title: string, startTime: number, durationMs: number): Segment {
+    return {
+      id: randomUUID(),
+      kind: "talk",
+      topic,
+      title,
+      script: null,
+      audioUrl: null,
+      startTime,
+      durationMs,
+      track: null,
+      stories: [],
+      request: null,
+      skipped: true,
+    };
+  }
+
+  private async takeSlot(depth = 0, catching = false): Promise<
     { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice }
   > {
     const slot = ROTATION[this.rotationIndex % ROTATION.length]!;
@@ -230,29 +375,29 @@ class Station {
       const jingle = await this.takeJingle();
       if (jingle) return { kind: "jingle", choice: jingle };
     }
-    if ((slot === "news" || slot === "events") && depth < ROTATION.length) {
+    if (!catching && (slot === "news" || slot === "events") && depth < ROTATION.length) {
       const brief = await this.ensureBrief();
       const items = slot === "news" ? brief.news : brief.events;
-      if (!items.length) return this.takeSlot(depth + 1);
+      if (!items.length) return this.takeSlot(depth + 1, catching);
     }
     return { kind: "talk", topic: slot };
   }
 
   private async takeTrack(): Promise<Choice> {
     const tracks = (await listTracks()).filter((track) => track.role !== "id");
-    if (tracks.length) {
-      let cursor = this.libraryIndex;
-      for (let attempt = 0; attempt < tracks.length; attempt += 1) {
-        const index = chooseTrackIndex(tracks, cursor, this.recentSongFamilies);
-        const track = tracks[index]!;
-        cursor = index + 1;
-        if (await trackExists(track)) {
-          this.libraryIndex = cursor;
-          this.recentSongFamilies.push(songFamily(track.title));
-          this.recentSongFamilies = this.recentSongFamilies.slice(-20);
-          return this.libraryChoice(track);
-        }
+    const byId = new Map(tracks.map((track) => [track.id, track]));
+    let pool = tracks;
+    for (let attempt = 0; attempt < tracks.length && pool.length; attempt += 1) {
+      const picked = takeFromBag(pool, this.bag, this.recentSongFamilies);
+      if (!picked) break;
+      this.bag = picked.bag;
+      const track = byId.get(picked.id)!;
+      if (await trackExists(track)) {
+        this.recentSongFamilies.push(songFamily(track.title));
+        this.recentSongFamilies = this.recentSongFamilies.slice(-20);
+        return this.libraryChoice(track);
       }
+      pool = pool.filter((item) => item.id !== track.id);
     }
     return this.fallbackChoice();
   }
@@ -303,13 +448,16 @@ class Station {
     };
   }
 
+  // Songs from the library are shown by title only. Royalty-free fallback tracks
+  // keep their attribution because their licence requires it.
   private publicTrack(choice: Choice): PublicTrack {
+    const library = choice.origin === "library";
     return {
       origin: choice.origin,
       title: choice.title,
-      artist: choice.artist,
-      credit: choice.credit,
-      description: choice.description,
+      artist: library ? "" : choice.artist,
+      credit: library ? "" : choice.credit,
+      description: library ? cleanDescription(choice.description) : choice.description,
       license: choice.license,
       licenseUrl: choice.licenseUrl,
       sourceUrl: choice.sourceUrl,
@@ -461,7 +609,9 @@ class Station {
 
   private current(now: number) {
     return (
-      this.segments.find((segment) => segment.startTime <= now && now < segment.startTime + segment.durationMs) ??
+      this.segments.find(
+        (segment) => !segment.skipped && segment.startTime <= now && now < segment.startTime + segment.durationMs,
+      ) ??
       null
     );
   }
@@ -499,7 +649,9 @@ class Station {
     this.prune(now);
     const tracks = await listTracks();
     const current = this.current(now);
-    const future = this.segments.filter((segment) => !current || segment.startTime > current.startTime);
+    const future = this.segments.filter(
+      (segment) => !segment.skipped && segment.startTime > (current ? current.startTime : now),
+    );
     const upNext = future.slice(0, 4).map((segment) => ({
       title: segment.title,
       topic: segment.topic,
@@ -515,6 +667,8 @@ class Station {
       voice: this.lastEngine ?? (config.ttsApiKey ? "cloud" : "browser"),
       libraryCount: tracks.length,
       segment: current ? this.publish(current) : null,
+      offsetMs: current ? Math.max(0, now - current.startTime) : 0,
+      next: future.slice(0, 3).map((segment) => this.publish(segment)),
       upNext,
       requests: this.requests.flatMap((item) =>
         item.status === "played"

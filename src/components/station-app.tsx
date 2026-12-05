@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { PublicSegment, PublicState } from "@/lib/types";
@@ -54,10 +55,22 @@ function SpokenText({ text, progress }: { text: string; progress: number }) {
   );
 }
 
+// A short silent clip. Playing it inside the tap unlocks both audio elements, so
+// the station can change tracks later without another tap (iOS especially).
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=";
+
+const ARTWORK = [
+  { src: "/icon-512.png?v=2", sizes: "512x512", type: "image/png" },
+  { src: "/icon-192.png?v=2", sizes: "192x192", type: "image/png" },
+];
+
 export function StationApp() {
   const [gate, setGate] = useState<"checking" | "locked" | "open">("checking");
   const [state, setState] = useState<PublicState | null>(null);
-  const [playing, setPlaying] = useState(false);
+  // `joined` is "this device is tuned in". `needTap` means the browser blocked autoplay.
+  const [joined, setJoined] = useState(false);
+  const [needTap, setNeedTap] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
   const [skew, setSkew] = useState(0);
@@ -69,10 +82,22 @@ export function StationApp() {
   const [passcode, setPasscode] = useState("");
   const [passError, setPassError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const playingRef = useRef(false);
+  const audioA = useRef<HTMLAudioElement>(null);
+  const audioB = useRef<HTMLAudioElement>(null);
+  const activeRef = useRef<"a" | "b">("a");
+  const joinedRef = useRef(false);
   const skewRef = useRef(0);
+  const knownRef = useRef<PublicSegment[]>([]);
+  const airingRef = useRef<string | null>(null);
   const spokenRef = useRef<string | null>(null);
+  const autoTried = useRef(false);
+  const stationNameRef = useRef("Okanagan Radio");
+
+  const els = useCallback(() => {
+    const a = audioA.current;
+    const b = audioB.current;
+    return activeRef.current === "a" ? { active: a, idle: b } : { active: b, idle: a };
+  }, []);
 
   const pull = useCallback(async (live: boolean) => {
     const response = await fetch(`/api/now?live=${live ? "1" : "0"}`, { cache: "no-store" });
@@ -85,10 +110,152 @@ export function StationApp() {
     const nextSkew = data.serverNow - Date.now();
     skewRef.current = nextSkew;
     setSkew(nextSkew);
+    stationNameRef.current = data.stationName;
+    const merged = new Map<string, PublicSegment>();
+    for (const segment of knownRef.current) merged.set(segment.id, segment);
+    for (const segment of [data.segment, ...data.next]) if (segment) merged.set(segment.id, segment);
+    const t = Date.now() + nextSkew;
+    knownRef.current = [...merged.values()]
+      .filter((segment) => segment.startTime + segment.durationMs > t - 60_000)
+      .sort((x, y) => x.startTime - y.startTime);
     setState(data);
     setError(null);
     return data;
   }, []);
+
+  const liveNowMs = () => Date.now() + skewRef.current;
+  const segmentAt = (t: number) =>
+    knownRef.current.find((segment) => segment.startTime <= t && t < segment.startTime + segment.durationMs) ?? null;
+
+  const blocked = useCallback(() => {
+    joinedRef.current = false;
+    airingRef.current = null;
+    setJoined(false);
+    setNeedTap(true);
+  }, []);
+
+  const playAt = useCallback(
+    (audio: HTMLAudioElement, segment: PublicSegment) => {
+      const begin = () => {
+        const offset = Math.max(0, (liveNowMs() - segment.startTime) / 1000);
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : segment.durationMs / 1000;
+        if (offset > 0.4) audio.currentTime = Math.min(offset, Math.max(0, dur - 0.25));
+        audio.play().catch((reason: unknown) => {
+          if (reason instanceof DOMException && reason.name === "NotAllowedError") blocked();
+        });
+      };
+      if (audio.readyState >= 1 && audio.dataset.sid === segment.id) begin();
+      else audio.addEventListener("loadedmetadata", begin, { once: true });
+    },
+    [blocked],
+  );
+
+  const stopSpeech = () => {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  };
+
+  const updateMediaSession = useCallback((segment: PublicSegment) => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: segment.title,
+      artist: stationNameRef.current,
+      album: "Live from Kelowna",
+      artwork: ARTWORK,
+    });
+    navigator.mediaSession.playbackState = "playing";
+  }, []);
+
+  // Line the speakers up with the station clock: the segment airing right now,
+  // at its live offset, with the next one loaded and waiting on the other element.
+  const tick = useCallback(
+    (force = false) => {
+      if (!joinedRef.current) return;
+      const t = liveNowMs();
+      const segment = segmentAt(t);
+      const { active, idle } = els();
+      if (!active || !idle) return;
+      if (segment) {
+        if (airingRef.current !== segment.id || force) {
+          airingRef.current = segment.id;
+          updateMediaSession(segment);
+          stopSpeech();
+          if (!segment.audioUrl) {
+            active.pause();
+            idle.pause();
+            if (segment.script && "speechSynthesis" in window && (t - segment.startTime) / 1000 < 4) {
+              spokenRef.current = segment.id;
+              window.speechSynthesis.speak(new SpeechSynthesisUtterance(segment.script));
+            }
+          } else if (idle.dataset.sid === segment.id && !force) {
+            // Preloaded: swap with no gap.
+            activeRef.current = activeRef.current === "a" ? "b" : "a";
+            active.pause();
+            playAt(idle, segment);
+          } else {
+            if (active.dataset.sid !== segment.id || force) {
+              active.dataset.sid = segment.id;
+              active.src = segment.audioUrl;
+              active.load();
+            }
+            idle.pause();
+            playAt(active, segment);
+          }
+        } else if (segment.audioUrl) {
+          const el = els().active;
+          if (el && el.dataset.sid === segment.id) {
+            const want = (t - segment.startTime) / 1000;
+            if (!el.paused && Math.abs(el.currentTime - want) > 2.5 && want < el.duration - 0.5) el.currentTime = want;
+            if (el.paused && !el.ended && el.readyState >= 2) playAt(el, segment);
+          }
+        }
+        const after = knownRef.current.find((item) => item.startTime >= segment.startTime + segment.durationMs - 50);
+        const spare = els().idle;
+        if (after?.audioUrl && spare && spare.dataset.sid !== after.id) {
+          spare.dataset.sid = after.id;
+          spare.src = after.audioUrl;
+          spare.load();
+        }
+      }
+    },
+    [els, playAt, updateMediaSession],
+  );
+
+  const join = useCallback(
+    async (fromTap: boolean) => {
+      if (fromTap) {
+        // Unlock both elements inside the tap.
+        for (const el of [audioA.current, audioB.current]) {
+          if (!el) continue;
+          el.src = SILENT_WAV;
+          el.dataset.sid = "";
+          void el.play().catch(() => undefined);
+        }
+      }
+      joinedRef.current = true;
+      airingRef.current = null;
+      setJoined(true);
+      setNeedTap(false);
+      setError(null);
+      try {
+        await pull(true);
+        tick(true);
+      } catch {
+        setError("The station didn't answer. Check the connection and try again.");
+      }
+    },
+    [pull, tick],
+  );
+
+  const leave = useCallback(() => {
+    joinedRef.current = false;
+    airingRef.current = null;
+    setJoined(false);
+    audioA.current?.pause();
+    audioB.current?.pause();
+    stopSpeech();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+    void pull(false);
+  }, [pull]);
 
   useEffect(() => {
     fetch("/api/auth", { cache: "no-store" })
@@ -99,101 +266,107 @@ export function StationApp() {
       .catch(() => setError("The station didn't answer."));
   }, []);
 
+  // On open, try to tune straight in. If the browser refuses sound without a tap, ask for one.
+  useEffect(() => {
+    if (gate !== "open" || autoTried.current) return;
+    autoTried.current = true;
+    void join(false);
+  }, [gate, join]);
+
   useEffect(() => {
     if (gate !== "open") return;
     let timer = 0;
     let stop = false;
     const loop = async () => {
       try {
-        await pull(playingRef.current);
+        await pull(joinedRef.current);
+        if (joinedRef.current) tick();
       } catch {
         setError("The station didn't answer. Check the connection and try again.");
       }
       if (stop) return;
-      timer = window.setTimeout(loop, playingRef.current ? 2000 : 5000);
+      timer = window.setTimeout(loop, joinedRef.current ? 2000 : 5000);
     };
-    void loop();
+    timer = window.setTimeout(loop, 2000);
     return () => {
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [gate, pull]);
+  }, [gate, pull, tick]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 250);
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+      tick();
+    }, 250);
     return () => window.clearInterval(id);
-  }, []);
+  }, [tick]);
+
+  // Back from a sleeping tab, a dropped connection, or a lock screen: jump to live.
+  useEffect(() => {
+    const resync = () => {
+      if (!joinedRef.current) return;
+      void pull(true)
+        .then(() => tick(true))
+        .catch(() => undefined);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") resync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", resync);
+    window.addEventListener("pageshow", resync);
+    window.addEventListener("focus", resync);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", resync);
+      window.removeEventListener("pageshow", resync);
+      window.removeEventListener("focus", resync);
+    };
+  }, [pull, tick]);
+
+  useEffect(() => {
+    const elsList = [audioA.current, audioB.current];
+    const onEnded = () => {
+      if (!joinedRef.current) return;
+      tick();
+      void pull(true).then(() => tick()).catch(() => undefined);
+    };
+    const onTrouble = (event: Event) => {
+      const el = event.target as HTMLAudioElement;
+      if (!joinedRef.current || el.dataset.sid === "" || el.src.startsWith("data:")) return;
+      void pull(true)
+        .then(() => tick(true))
+        .catch(() => undefined);
+    };
+    for (const el of elsList) {
+      el?.addEventListener("ended", onEnded);
+      el?.addEventListener("error", onTrouble);
+    }
+    return () => {
+      for (const el of elsList) {
+        el?.removeEventListener("ended", onEnded);
+        el?.removeEventListener("error", onTrouble);
+      }
+    };
+  }, [pull, tick]);
+
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.setActionHandler("play", () => void join(true));
+    navigator.mediaSession.setActionHandler("pause", () => leave());
+    navigator.mediaSession.setActionHandler("stop", () => leave());
+    return () => {
+      navigator.mediaSession.setActionHandler("play", null);
+      navigator.mediaSession.setActionHandler("pause", null);
+      navigator.mediaSession.setActionHandler("stop", null);
+    };
+  }, [join, leave]);
 
   const segment = state?.segment ?? null;
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !playing || !segment) return;
-    const liveOffset = () => Math.max(0, (Date.now() + skewRef.current - segment.startTime) / 1000);
-    if (!segment.audioUrl) {
-      audio.pause();
-      if (spokenRef.current !== segment.id && segment.script && "speechSynthesis" in window && liveOffset() < 1.5) {
-        spokenRef.current = segment.id;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(segment.script));
-      }
-      return;
-    }
-    if (audio.dataset.sid !== segment.id) {
-      audio.dataset.sid = segment.id;
-      audio.src = segment.audioUrl;
-      const start = () => {
-        const dur = Number.isFinite(audio.duration) ? audio.duration : segment.durationMs / 1000;
-        audio.currentTime = Math.min(liveOffset(), Math.max(0, dur - 0.25));
-        void audio.play().catch(() => undefined);
-      };
-      if (audio.readyState >= 1) start();
-      else audio.addEventListener("loadedmetadata", start, { once: true });
-      return;
-    }
-    if (Math.abs(audio.currentTime - liveOffset()) > 1.4) audio.currentTime = liveOffset();
-    if (audio.paused) void audio.play().catch(() => undefined);
-  }, [playing, segment]);
-
-  async function onPlay() {
-    playingRef.current = true;
-    setPlaying(true);
-    setError(null);
-    try {
-      const data = await pull(true);
-      const next = data?.segment;
-      const audio = audioRef.current;
-      if (!next || !audio) return;
-      if (!next.audioUrl) {
-        if (next.script && "speechSynthesis" in window) {
-          spokenRef.current = next.id;
-          window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(next.script));
-        }
-        return;
-      }
-      audio.dataset.sid = next.id;
-      audio.src = next.audioUrl;
-      const offset = Math.max(0, (Date.now() + skewRef.current - next.startTime) / 1000);
-      const begin = () => {
-        const dur = Number.isFinite(audio.duration) ? audio.duration : next.durationMs / 1000;
-        audio.currentTime = Math.min(offset, Math.max(0, dur - 0.25));
-        void audio.play();
-      };
-      if (audio.readyState >= 1) begin();
-      else audio.addEventListener("loadedmetadata", begin, { once: true });
-    } catch {
-      setError("The station didn't answer. Check the connection and try again.");
-    }
-  }
-
-  function onPause() {
-    playingRef.current = false;
-    setPlaying(false);
-    audioRef.current?.pause();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    void pull(false);
-  }
+  const playing = joined;
+  const onPlay = () => void join(true);
+  const onPause = leave;
 
   async function onUnlock(event: FormEvent) {
     event.preventDefault();
@@ -232,7 +405,7 @@ export function StationApp() {
     }
     setRequestText("");
     setRequestNote("You're in the queue. The host reads requests in order, then goes back to the rotation.");
-    void pull(playingRef.current);
+    void pull(joinedRef.current);
   }
 
   const liveNow = now == null ? null : now + skew;
@@ -252,15 +425,43 @@ export function StationApp() {
 
   return (
     <div className="mx-auto grid w-full max-w-5xl gap-6 px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] md:py-10">
+      {gate === "open" && needTap && !joined ? (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[#07141c]/95 p-6 text-center backdrop-blur">
+          <Image
+            src="/logo.jpg"
+            alt="Okanagan Radio"
+            width={220}
+            height={220}
+            unoptimized
+            className="size-44 rounded-3xl shadow-2xl shadow-black/60 sm:size-56"
+          />
+          <p className="font-display text-3xl text-foreground">The station is on the air</p>
+          <p className="max-w-xs text-sm text-muted-foreground">
+            Your browser needs one tap before it will play sound. You&apos;ll join exactly what&apos;s playing right now.
+          </p>
+          <Button type="button" onClick={onPlay} className="h-16 rounded-full px-12 text-xl">
+            Tune in
+          </Button>
+        </div>
+      ) : null}
       <section className="flex flex-col gap-5">
         <header className="flex items-start justify-between gap-4">
-          <div>
+          <Image
+            src="/logo.jpg"
+            alt="Okanagan Radio: sunset over the lake and vineyards"
+            width={96}
+            height={96}
+            unoptimized
+            priority
+            className="size-20 shrink-0 rounded-2xl shadow-lg shadow-black/40 sm:size-24"
+          />
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">Kelowna · Okanagan</p>
             <h1 className="font-display text-4xl leading-none text-foreground sm:text-5xl">
               {state?.stationName ?? "Okanagan AI Radio"}
             </h1>
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              Friends-only internet radio. One shared station, not a private playlist.
+              Friends-only internet radio. Always on the air, and everyone hears the same thing at the same time.
             </p>
           </div>
           <div className="shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
@@ -295,14 +496,14 @@ export function StationApp() {
             state={state}
             onPlay={() => void onPlay()}
             onPause={onPause}
-            onRetry={() => void pull(playingRef.current)}
+            onRetry={() => void join(false)}
           />
         )}
 
         {state ? (
           <p className="text-xs text-muted-foreground">
             {state.listeners} listening · {voiceNote(state.voice)}
-            {playing ? " Pause only mutes you. The station keeps going." : ""}
+            {playing ? " Stopping only stops it on this device. The station keeps going." : ""}
           </p>
         ) : null}
 
@@ -314,7 +515,7 @@ export function StationApp() {
               <Link className="text-primary underline" href="/admin">
                 song library
               </Link>{" "}
-              play first. He makes those in Suno and uploads the MP3s. This app never calls Suno.
+              play first.
             </p>
             <p>
               When the library is empty, these royalty-free excerpts play instead. They are by Kevin MacLeod
@@ -396,7 +597,8 @@ export function StationApp() {
           )}
         </div>
       </aside>
-      <audio ref={audioRef} playsInline preload="auto" />
+      <audio ref={audioA} playsInline preload="auto" />
+      <audio ref={audioB} playsInline preload="auto" />
     </div>
   );
 }
@@ -428,7 +630,7 @@ function PlayerCard({
       <div className="mb-6 flex items-center gap-3">
         <span className={`h-2.5 w-2.5 rounded-full ${playing ? "bg-primary" : "bg-white/30"}`} />
         <span className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
-          {gate === "checking" ? "Tuning in" : playing ? "Live" : segment ? "Live on the station" : "Ready"}
+          {gate === "checking" ? "Tuning in" : playing ? "Live" : segment ? "On the air" : "Ready"}
         </span>
         {playing ? (
           <span className="ml-auto flex h-4 items-end gap-1" aria-hidden>
@@ -444,19 +646,19 @@ function PlayerCard({
         <Button
           type="button"
           size="icon"
-          aria-label={playing ? "Pause your player" : "Play the station"}
+          aria-label={playing ? "Stop listening on this device" : "Tune in to the station"}
           disabled={gate !== "open"}
           onClick={playing ? onPause : onPlay}
           className="size-24 shrink-0 rounded-full text-lg"
         >
-          {playing ? "Pause" : "Play"}
+          {playing ? "Stop" : "Tune in"}
         </Button>
         <div className="min-w-0">
           <p className="text-xs uppercase tracking-[0.16em] text-primary">
             {segment ? topicLabel(segment.topic) : "Okanagan AI Radio"}
           </p>
           <h2 className="font-display text-3xl leading-tight" aria-live="polite">
-            {segment?.title ?? (gate === "checking" ? "Tuning in from Kelowna…" : "Hit play")}
+            {segment?.title ?? (gate === "checking" ? "Tuning in from Kelowna…" : "Tune in")}
           </h2>
           {state?.hostName ? (
             <p className="mt-1 text-sm text-muted-foreground">Hosted by {state.hostName}</p>
@@ -488,7 +690,7 @@ function PlayerCard({
           <p className="text-sm text-muted-foreground">
             {gate === "checking"
               ? "Finding the signal."
-              : "You'll join the same queue as everyone else with this link. Pause when you're done so the station can rest."}
+              : "Tune in and you'll hear exactly what everyone else is hearing right now."}
           </p>
         )}
       </div>
