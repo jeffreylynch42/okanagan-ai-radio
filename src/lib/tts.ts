@@ -1,11 +1,12 @@
 import { execFile } from "child_process";
 import { createHash } from "crypto";
-import { access, mkdir, writeFile } from "fs/promises";
+import { access, mkdir, rename, unlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
 import { parseFile } from "music-metadata";
 import { loadConfig } from "@/lib/config";
+import { ffmpegBin } from "@/lib/ffmpeg";
 import { libraryRoot } from "@/lib/library";
 
 const exec = promisify(execFile);
@@ -44,9 +45,12 @@ export async function availableVoice(): Promise<"cloud" | "espeak" | "browser"> 
   return "browser";
 }
 
+// Leading pad so a late start or MP3 encoder delay does not eat the first word.
+export const TTS_LEAD_IN_MS = 350;
+
 export function estimateSpeechMs(text: string) {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(4000, Math.round((words / 2.45) * 1000) + 600);
+  return Math.max(4000, Math.round((words / 2.45) * 1000) + 600) + TTS_LEAD_IN_MS;
 }
 
 async function durationMs(file: string) {
@@ -56,25 +60,71 @@ async function durationMs(file: string) {
   return Math.round(seconds * 1000);
 }
 
-async function synthesizeCloud(text: string, target: string) {
+type CloudVoice = { model: string; voice: string; instructions: string };
+
+async function synthesizeCloud(text: string, target: string, voice: CloudVoice) {
   const config = loadConfig();
+  const payload: Record<string, unknown> = {
+    model: voice.model,
+    voice: voice.voice,
+    input: text,
+    response_format: "mp3",
+  };
+  if (voice.instructions && !voice.model.startsWith("tts-1")) payload.instructions = voice.instructions;
   const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${config.ttsApiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      model: config.ttsModel,
-      voice: config.ttsVoice,
-      input: text,
-      response_format: "mp3",
-    }),
-    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25_000),
   });
-  if (!response.ok) throw new Error(`tts ${response.status}`);
+  if (!response.ok) throw new Error(`tts ${response.status} ${voice.model}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   await writeFile(target, bytes);
+  await padLeadingSilence(target);
+}
+
+async function padLeadingSilence(file: string, ms = TTS_LEAD_IN_MS) {
+  const tmp = `${file}.pad.mp3`;
+  try {
+    await exec(
+      ffmpegBin(),
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        file,
+        "-af",
+        `adelay=${ms}:all=true`,
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        tmp,
+      ],
+      { timeout: 25_000 },
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.error("[radio] could not pad speech clip", error);
+    await unlinkQuiet(tmp);
+  }
+}
+
+async function unlinkQuiet(file: string) {
+  try {
+    await unlink(file);
+  } catch {
+    /* no pad file */
+  }
 }
 
 async function synthesizeEspeak(text: string, mp3: string, wav: string) {
@@ -91,12 +141,17 @@ async function synthesizeEspeak(text: string, mp3: string, wav: string) {
   return wav;
 }
 
-async function cached(clean: string, engine: "cloud" | "espeak"): Promise<SynthResult | null> {
-  const config = loadConfig();
-  const hash = createHash("sha256")
-    .update(`${engine}\n${config.ttsVoice}\n${config.ttsModel}\n${clean}`)
+function cacheKey(engine: string, model: string, voice: string, instructions: string, text: string) {
+  return createHash("sha256")
+    .update(`${engine}\n${voice}\n${model}\n${instructions}\npad${TTS_LEAD_IN_MS}\n${text}`)
     .digest("hex")
     .slice(0, 24);
+}
+
+async function cached(
+  hash: string,
+  engine: "cloud" | "espeak",
+): Promise<SynthResult | null> {
   const dir = audioDir();
   await mkdir(dir, { recursive: true });
   const mp3Path = path.join(dir, `${hash}.mp3`);
@@ -110,36 +165,50 @@ async function cached(clean: string, engine: "cloud" | "espeak"): Promise<SynthR
   return null;
 }
 
+function primaryVoice() {
+  const config = loadConfig();
+  return { model: config.ttsModel, voice: config.ttsVoice, instructions: config.ttsInstructions };
+}
+
+function fallbackVoice(): CloudVoice {
+  return { model: "tts-1", voice: "onyx", instructions: "" };
+}
+
 export async function synthesize(text: string): Promise<SynthResult | null> {
   const config = loadConfig();
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 1800);
   if (!clean) return null;
   if (config.ttsApiKey) {
-    const hit = await cached(clean, "cloud").catch(() => null);
-    if (hit) return hit;
-    try {
-      const hash = createHash("sha256")
-        .update(`cloud\n${config.ttsVoice}\n${config.ttsModel}\n${clean}`)
-        .digest("hex")
-        .slice(0, 24);
-      const mp3Path = path.join(audioDir(), `${hash}.mp3`);
-      await synthesizeCloud(clean, mp3Path);
-      return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
-    } catch (error) {
-      console.error("[radio] cloud tts failed", error);
+    const tries = [primaryVoice()];
+    if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
+    for (const voice of tries) {
+      const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean);
+      const hit = await cached(hash, "cloud").catch(() => null);
+      if (hit) return hit;
+      try {
+        const mp3Path = path.join(audioDir(), `${hash}.mp3`);
+        await mkdir(audioDir(), { recursive: true });
+        await synthesizeCloud(clean, mp3Path, voice);
+        return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
+      } catch (error) {
+        console.error("[radio] cloud tts failed", voice.model, voice.voice, error);
+      }
     }
   }
   if (espeakAvailable ?? (espeakAvailable = await commandExists(process.env.ESPEAK_BIN || "espeak-ng"))) {
-    const hit = await cached(clean, "espeak").catch(() => null);
+    const hash = cacheKey("espeak", "espeak", "espeak", "", clean);
+    const hit = await cached(hash, "espeak").catch(() => null);
     if (hit) return hit;
     try {
-      const hash = createHash("sha256")
-        .update(`espeak\n${config.ttsVoice}\n${config.ttsModel}\n${clean}`)
-        .digest("hex")
-        .slice(0, 24);
       const mp3Path = path.join(audioDir(), `${hash}.mp3`);
       const wavPath = path.join(audioDir(), `${hash}.wav`);
+      await mkdir(audioDir(), { recursive: true });
       const produced = await synthesizeEspeak(clean, mp3Path, wavPath);
+      try {
+        if (produced.endsWith(".mp3")) await padLeadingSilence(produced);
+      } catch {
+        /* still playable */
+      }
       const name = path.basename(produced);
       return { url: `/api/media/${name}`, durationMs: await durationMs(produced), engine: "espeak" };
     } catch (error) {

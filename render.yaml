@@ -9,7 +9,7 @@ services:
     runtime: node
     plan: 0.5c-512mb
     region: oregon
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci && node node_modules/ffmpeg-static/install.js && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     disk:
@@ -42,9 +42,9 @@ services:
       - key: TTS_BASE_URL
         value: https://api.openai.com/v1
       - key: TTS_MODEL
-        value: tts-1
+        value: gpt-4o-mini-tts
       - key: TTS_VOICE
-        value: alloy
+        value: ash
       - key: ADMIN_PASSCODE
         sync: false
       - key: STATION_PASSCODE

@@ -182,3 +182,10 @@ The station is one continuous timeline kept on the server (`schedule.json`, next
 Nothing is spoken while nobody listens. Slots that go by unheard are booked on the clock (songs at their real length, host breaks as short quiet placeholders), then the segment that is airing when a listener arrives is built for real. Speech cost stays tied to listening time, and spoken clips are cached on disk by text.
 
 Songs play in a seeded shuffle: every song once per cycle, never the same song (or another version of it) back to back. New uploads join the current cycle automatically. Songs from the library are shown and announced by title only.
+
+
+## Live stream
+
+`GET /stream` is a continuous MP3 of the live station (128 kbps, 44.1 kHz stereo). One shared encoder serves every listener, and a new connection starts at the live point. The player uses this so a locked phone or a backgrounded Safari tab keeps going when a song ends. `/api/now` still supplies the now-playing text.
+
+Host speech clips are cached with a short leading silence so the first word is not cut off.

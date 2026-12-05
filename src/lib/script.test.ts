@@ -9,6 +9,7 @@ import {
   writeLibraryIntro,
   writeNewsScript,
   writeWeatherScript,
+  hasFluff,
 } from "./script";
 
 const brief: ContentBrief = {
@@ -56,8 +57,9 @@ const ctx = {
 
 describe("scripts", () => {
   it("says good evening in Kelowna", () => {
-    assert.match(writeIdScript(ctx), /Good evening/);
-    assert.match(writeIdScript(ctx), /Okanagan AI Radio/);
+    assert.match(writeIdScript(ctx), /Okanagan Radio/);
+    assert.match(writeIdScript(ctx), /evening|night/);
+    assert.doesNotMatch(writeIdScript(ctx), /friends-only internet station/);
   });
 
   it("speaks the weather we actually have", () => {
@@ -74,11 +76,12 @@ describe("scripts", () => {
     assert.doesNotMatch(script, /Rockets won/);
   });
 
-  it("names the source and why a news item matters", () => {
+  it("names the source and does not moralize the news", () => {
     const script = writeNewsScript(ctx);
     assert.match(script, /Council approves the new park/);
     assert.match(script, /Castanet/);
     assert.doesNotMatch(script, /Rockets won/);
+    assert.doesNotMatch(script, /matters if you're|daily life here|here's what can actually/i);
   });
 
   it("keeps December banter off summer lake filler", () => {
@@ -95,6 +98,7 @@ describe("scripts", () => {
       description: "A slow one about Knox Mountain after dark. Original song made with Suno by Jeff Lynch.",
     });
     assert.match(script, /Lake Light/);
+    assert.match(script, /Okanagan Radio/);
     assert.match(script, /Knox Mountain/);
     assert.doesNotMatch(script, /Jeff Lynch|Suno|made with|original song/i);
     assert.doesNotMatch(script, /royalty-free/);
@@ -105,5 +109,17 @@ describe("scripts", () => {
     assert.match(script, /royalty-free/);
     assert.match(script, /Kevin MacLeod/);
     assert.doesNotMatch(script, /Suno/);
+  });
+});
+
+describe("fluff filter", () => {
+  it("rejects stock AI phrases and allows a tight news line", () => {
+    assert.equal(hasFluff("Folks, let's dive in to today's headlines."), true);
+    assert.equal(hasFluff("It's important to note the highway is closed."), true);
+    assert.equal(hasFluff("Stay tuned for more after this song."), true);
+    assert.equal(
+      hasFluff("Council approved the new park. That's from Castanet."),
+      false,
+    );
   });
 });

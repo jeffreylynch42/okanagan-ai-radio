@@ -5,7 +5,7 @@ import path from "path";
 import { loadConfig } from "@/lib/config";
 import { emptyBrief, fetchBrief } from "@/lib/content";
 import { FALLBACK_TRACKS, fallbackCredits, type FallbackTrack } from "@/lib/fallback-music";
-import { libraryRoot, listTracks, trackExists, type LibraryTrack } from "@/lib/library";
+import { libraryRoot, listTracks, trackExists, trackFilePath, type LibraryTrack } from "@/lib/library";
 import { maybeRewrite } from "@/lib/llm";
 import { reviewSubmission } from "@/lib/review";
 import { researchTopic } from "@/lib/research";
@@ -23,7 +23,7 @@ import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/t
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 
 const ROTATION = ["id", "weather", "song", "news", "song", "events", "song", "banter", "song"] as const;
-const VERSION = 4;
+const VERSION = 5;
 // A tab on a locked phone may only poll once a minute, so be generous.
 const LISTENER_TTL_MS = 180_000;
 // A host break nobody heard is not generated. This is the length the schedule
@@ -106,6 +106,8 @@ class Station {
   private gate: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | null = null;
   private lastEngine: PublicState["voice"] | null = null;
+  private streamListeners = new Map<string, number>();
+
 
   start() {
     if (this.timer) return;
@@ -114,7 +116,7 @@ class Station {
       if (!this.lastEngine) this.lastEngine = voice;
     });
     this.timer = setInterval(() => {
-      if (this.listeners.size === 0) return;
+      if (!this.hasAudience()) return;
       void this.enqueue(() => this.fill());
     }, 1000);
   }
@@ -122,6 +124,57 @@ class Station {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  private hasAudience() {
+    this.pruneStreamListeners();
+    return this.listeners.size > 0 || this.streamListeners.size > 0;
+  }
+
+  private audienceCount() {
+    this.pruneStreamListeners();
+    const ids = new Set([...this.listeners.keys(), ...this.streamListeners.keys()]);
+    return ids.size;
+  }
+
+  private pruneStreamListeners() {
+    const now = Date.now();
+    for (const [key, seen] of this.streamListeners) {
+      if (now - seen > LISTENER_TTL_MS) this.streamListeners.delete(key);
+    }
+  }
+
+  addStreamListener(id: string) {
+    this.streamListeners.set(id, Date.now());
+    this.touch(id, true);
+    void this.enqueue(() => this.fill());
+    return () => {
+      this.streamListeners.delete(id);
+    };
+  }
+
+  async ensureLive() {
+    await this.enqueue(() => this.fill());
+  }
+
+  async liveCue(): Promise<LiveCue> {
+    const now = Date.now();
+    this.prune(now);
+    const current = this.current(now);
+    if (!current) {
+      const until = Math.max(now + 250, this.scheduledUntil() || now + 250);
+      return { kind: "silence", id: null, topic: "silence", title: "", file: null, offsetMs: 0, remainingMs: until - now };
+    }
+    const file = current.audioUrl ? await resolveAudioUrl(current.audioUrl) : null;
+    return {
+      kind: current.audioUrl && file ? current.kind : "silence",
+      id: current.id,
+      topic: current.topic,
+      title: current.title,
+      file,
+      offsetMs: Math.max(0, now - current.startTime),
+      remainingMs: Math.max(0, current.startTime + current.durationMs - now),
+    };
   }
 
   private load() {
@@ -204,7 +257,7 @@ class Station {
     this.touch(visitorId, live);
     const needsCurrent = live && !this.current(Date.now());
     if (needsCurrent) await this.enqueue(() => this.fill());
-    else if (this.listeners.size > 0) void this.enqueue(() => this.fill());
+    else if (this.hasAudience()) void this.enqueue(() => this.fill());
     return this.view();
   }
 
@@ -261,7 +314,7 @@ class Station {
   private async fill() {
     const now = Date.now();
     this.prune(now);
-    if (this.listeners.size === 0) return;
+    if (!this.hasAudience()) return;
     const current = this.current(now);
     if (!current) {
       if (this.scheduledUntil() <= now + 250) await this.catchUp(now);
@@ -663,7 +716,7 @@ class Station {
       city: config.city,
       region: config.region,
       serverNow: now,
-      listeners: this.listeners.size,
+      listeners: this.audienceCount(),
       voice: this.lastEngine ?? (config.ttsApiKey ? "cloud" : "browser"),
       libraryCount: tracks.length,
       segment: current ? this.publish(current) : null,
@@ -694,6 +747,40 @@ class Station {
       request: segment.request ? { name: segment.request.name, text: segment.request.text } : null,
     };
   }
+}
+
+export type LiveCue = {
+  kind: "talk" | "music" | "silence";
+  id: string | null;
+  topic: string;
+  title: string;
+  file: string | null;
+  offsetMs: number;
+  remainingMs: number;
+};
+
+export async function resolveAudioUrl(audioUrl: string): Promise<string | null> {
+  const clean = audioUrl.split("?")[0] ?? audioUrl;
+  if (clean.startsWith("/api/library/")) {
+    const id = clean.slice("/api/library/".length);
+    const track = (await listTracks()).find((item) => item.id === id);
+    const file = track ? trackFilePath(track) : null;
+    return file && existsSync(file) ? file : null;
+  }
+  if (clean.startsWith("/api/media/")) {
+    const file = mediaPath(clean.slice("/api/media/".length));
+    return file && existsSync(file) ? file : null;
+  }
+  if (clean.startsWith("/music/")) {
+    const name = path.basename(clean);
+    if (!/^[\w.-]+$/.test(name)) return null;
+    const file = path.join(process.cwd(), "public", "music", name);
+    const root = path.resolve(path.join(process.cwd(), "public", "music"));
+    const full = path.resolve(file);
+    if (!full.startsWith(root + path.sep)) return null;
+    return existsSync(full) ? full : null;
+  }
+  return null;
 }
 
 type Slot = { version: number; station: Station };

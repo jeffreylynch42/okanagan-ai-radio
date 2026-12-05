@@ -15,6 +15,7 @@ export type AppConfig = {
   ttsBaseUrl: string;
   ttsModel: string;
   ttsVoice: string;
+  ttsInstructions: string;
   libraryDir: string;
   contentRefreshMs: number;
   requestLimitPerHour: number;
@@ -53,11 +54,25 @@ export function loadConfig(): AppConfig {
     llmModel: process.env.LLM_MODEL?.trim() || "gpt-4o-mini",
     ttsApiKey: ttsKey,
     ttsBaseUrl: ttsBase,
-    ttsModel: process.env.TTS_MODEL?.trim() || "tts-1",
-    ttsVoice: process.env.TTS_VOICE?.trim() || "alloy",
+    ...ttsChoice(),
+    ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || DEFAULT_TTS_INSTRUCTIONS,
     libraryDir: process.env.LIBRARY_DIR?.trim() || "",
     contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 20)) * 60_000,
     requestLimitPerHour: Math.max(1, num(process.env.REQUEST_LIMIT_PER_HOUR, 6)),
     requestMinIntervalMs: Math.max(10, num(process.env.REQUEST_MIN_INTERVAL_SECONDS, 180)) * 1000,
   };
+}
+
+// Warm country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+export const DEFAULT_TTS_INSTRUCTIONS =
+  "You are Riley, an upbeat, warm country radio DJ on Okanagan Radio in Kelowna. Confident, natural pacing, a slight smile in the voice, like a live local morning host. Canadian English. Not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.";
+
+function ttsChoice() {
+  const model = process.env.TTS_MODEL?.trim() || "gpt-4o-mini-tts";
+  const voice = process.env.TTS_VOICE?.trim() || "ash";
+  // The first Render blueprint pinned tts-1 / alloy. Treat that pair as unmigrated.
+  if (model === "tts-1" && (voice === "alloy" || !process.env.TTS_VOICE)) {
+    return { ttsModel: "gpt-4o-mini-tts", ttsVoice: "ash" };
+  }
+  return { ttsModel: model, ttsVoice: voice };
 }

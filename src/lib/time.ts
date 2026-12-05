@@ -42,3 +42,12 @@ export function season(month: string): "winter" | "spring" | "summer" | "fall" {
   if (month === "June" || month === "July" || month === "August") return "summer";
   return "fall";
 }
+
+export function spokenClock(date: Date, timeZone: string) {
+  const zone = zonedParts(date, timeZone);
+  const hour12 = zone.hour % 12 || 12;
+  const part = daypart(zone.hour);
+  const when = part === "night" ? "at night" : `in the ${part}`;
+  if (zone.minute === "00") return `It's ${hour12} o'clock ${when}`;
+  return `It's ${hour12}:${zone.minute} ${when}`;
+}

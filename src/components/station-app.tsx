@@ -82,9 +82,12 @@ export function StationApp() {
   const [passcode, setPasscode] = useState("");
   const [passError, setPassError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
+  const streamAudio = useRef<HTMLAudioElement>(null);
   const audioA = useRef<HTMLAudioElement>(null);
   const audioB = useRef<HTMLAudioElement>(null);
   const activeRef = useRef<"a" | "b">("a");
+  const modeRef = useRef<"stream" | "clips">("stream");
+  const streamTries = useRef(0);
   const joinedRef = useRef(false);
   const skewRef = useRef(0);
   const knownRef = useRef<PublicSegment[]>([]);
@@ -136,16 +139,19 @@ export function StationApp() {
 
   const playAt = useCallback(
     (audio: HTMLAudioElement, segment: PublicSegment) => {
+      audio.volume = 1;
       const begin = () => {
-        const offset = Math.max(0, (liveNowMs() - segment.startTime) / 1000);
+        const raw = Math.max(0, (liveNowMs() - segment.startTime) / 1000);
+        // A tiny seek into a host clip cuts off the first words (MP3 encoder delay + buffer start).
+        const offset = segment.kind === "talk" && raw < 2.5 ? 0 : raw;
         const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : segment.durationMs / 1000;
         if (offset > 0.4) audio.currentTime = Math.min(offset, Math.max(0, dur - 0.25));
         audio.play().catch((reason: unknown) => {
           if (reason instanceof DOMException && reason.name === "NotAllowedError") blocked();
         });
       };
-      if (audio.readyState >= 1 && audio.dataset.sid === segment.id) begin();
-      else audio.addEventListener("loadedmetadata", begin, { once: true });
+      if (audio.readyState >= 3 && audio.dataset.sid === segment.id) begin();
+      else audio.addEventListener("canplaythrough", begin, { once: true });
     },
     [blocked],
   );
@@ -169,7 +175,7 @@ export function StationApp() {
   // at its live offset, with the next one loaded and waiting on the other element.
   const tick = useCallback(
     (force = false) => {
-      if (!joinedRef.current) return;
+      if (!joinedRef.current || modeRef.current !== "clips") return;
       const t = liveNowMs();
       const segment = segmentAt(t);
       const { active, idle } = els();
@@ -186,8 +192,8 @@ export function StationApp() {
               spokenRef.current = segment.id;
               window.speechSynthesis.speak(new SpeechSynthesisUtterance(segment.script));
             }
-          } else if (idle.dataset.sid === segment.id && !force) {
-            // Preloaded: swap with no gap.
+          } else if (idle.dataset.sid === segment.id && idle.readyState >= 3 && !force) {
+            // Preloaded through canplaythrough: swap with no gap.
             activeRef.current = activeRef.current === "a" ? "b" : "a";
             active.pause();
             playAt(idle, segment);
@@ -204,7 +210,14 @@ export function StationApp() {
           const el = els().active;
           if (el && el.dataset.sid === segment.id) {
             const want = (t - segment.startTime) / 1000;
-            if (!el.paused && Math.abs(el.currentTime - want) > 2.5 && want < el.duration - 0.5) el.currentTime = want;
+            if (
+              !el.paused &&
+              Math.abs(el.currentTime - want) > 2.5 &&
+              want < el.duration - 0.5 &&
+              !(segment.kind === "talk" && want < 2.5)
+            ) {
+              el.currentTime = want;
+            }
             if (el.paused && !el.ended && el.readyState >= 2) playAt(el, segment);
           }
         }
@@ -220,10 +233,35 @@ export function StationApp() {
     [els, playAt, updateMediaSession],
   );
 
+  const fallBackToClips = useCallback(() => {
+    modeRef.current = "clips";
+    const stream = streamAudio.current;
+    if (stream) {
+      stream.pause();
+      stream.removeAttribute("src");
+      stream.load();
+    }
+  }, []);
+
+  const playStream = useCallback(
+    async (fresh: boolean) => {
+      const audio = streamAudio.current;
+      if (!audio) throw new Error("stream");
+      audio.volume = 1;
+      const url = fresh ? `/stream?t=${Date.now()}` : "/stream";
+      if (!audio.getAttribute("src")?.startsWith("/stream") || fresh) {
+        audio.src = url;
+        audio.load();
+      }
+      await audio.play();
+    },
+    [],
+  );
+
   const join = useCallback(
     async (fromTap: boolean) => {
-      if (fromTap) {
-        // Unlock both elements inside the tap.
+      if (fromTap && modeRef.current === "clips") {
+        // Unlock the clip elements inside the tap (iOS).
         for (const el of [audioA.current, audioB.current]) {
           if (!el) continue;
           el.src = SILENT_WAV;
@@ -238,18 +276,33 @@ export function StationApp() {
       setError(null);
       try {
         await pull(true);
-        tick(true);
+        if (modeRef.current === "stream") {
+          try {
+            await playStream(fromTap || !streamAudio.current?.src);
+          } catch (reason: unknown) {
+            if (reason instanceof DOMException && reason.name === "NotAllowedError") {
+              blocked();
+              return;
+            }
+            console.warn("[radio] stream failed, using clip playback", reason);
+            fallBackToClips();
+            tick(true);
+          }
+        } else {
+          tick(true);
+        }
       } catch {
         setError("The station didn't answer. Check the connection and try again.");
       }
     },
-    [pull, tick],
+    [blocked, playStream, pull, tick, fallBackToClips],
   );
 
   const leave = useCallback(() => {
     joinedRef.current = false;
     airingRef.current = null;
     setJoined(false);
+    streamAudio.current?.pause();
     audioA.current?.pause();
     audioB.current?.pause();
     stopSpeech();
@@ -307,7 +360,10 @@ export function StationApp() {
     const resync = () => {
       if (!joinedRef.current) return;
       void pull(true)
-        .then(() => tick(true))
+        .then(() => {
+          if (modeRef.current === "clips") tick(true);
+          else if (streamAudio.current && streamAudio.current.paused) void playStream(true).catch(() => undefined);
+        })
         .catch(() => undefined);
     };
     const onVisible = () => {
@@ -323,7 +379,7 @@ export function StationApp() {
       window.removeEventListener("pageshow", resync);
       window.removeEventListener("focus", resync);
     };
-  }, [pull, tick]);
+  }, [playStream, pull, tick]);
 
   useEffect(() => {
     const elsList = [audioA.current, audioB.current];
@@ -362,6 +418,32 @@ export function StationApp() {
       navigator.mediaSession.setActionHandler("stop", null);
     };
   }, [join, leave]);
+
+  useEffect(() => {
+    const audio = streamAudio.current;
+    if (!audio) return;
+    const onError = () => {
+      if (!joinedRef.current || modeRef.current !== "stream") return;
+      if (document.visibilityState !== "visible") return;
+      streamTries.current += 1;
+      if (streamTries.current <= 2) {
+        void playStream(true).catch(() => undefined);
+        return;
+      }
+      console.warn("[radio] stream gave up, using clip playback");
+      fallBackToClips();
+      tick(true);
+    };
+    const onPlaying = () => {
+      streamTries.current = 0;
+    };
+    audio.addEventListener("error", onError);
+    audio.addEventListener("playing", onPlaying);
+    return () => {
+      audio.removeEventListener("error", onError);
+      audio.removeEventListener("playing", onPlaying);
+    };
+  }, [playStream, tick, fallBackToClips]);
 
   const segment = state?.segment ?? null;
   const playing = joined;
@@ -597,6 +679,7 @@ export function StationApp() {
           )}
         </div>
       </aside>
+      <audio ref={streamAudio} playsInline preload="none" />
       <audio ref={audioA} playsInline preload="auto" />
       <audio ref={audioB} playsInline preload="auto" />
     </div>

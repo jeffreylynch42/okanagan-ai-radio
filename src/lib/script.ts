@@ -1,6 +1,5 @@
-import { impactKind, impactLine } from "@/lib/impact";
 import type { ContentBrief, ResearchNote } from "@/lib/types";
-import { clockLabel, daypart, season, zonedParts } from "@/lib/time";
+import { clockLabel, daypart, season, spokenClock, zonedParts } from "@/lib/time";
 
 export type BanterTheme = "season" | "weather" | "sports" | "community" | "everyday" | "history";
 
@@ -44,6 +43,17 @@ export function spoken(value: string) {
     .trim();
 }
 
+export const ON_AIR_NAME = "Okanagan Radio";
+
+// Phrases that sound like generated filler. Templates avoid them; LLM rewrites that add them are dropped.
+export const FLUFF_RE =
+  /\b(folks|let'?s dive(?: in)?|in today'?s fast-paced world|it'?s important to note|stay tuned(?: for more)?|whether you'?re\b|as we all know|in this day and age|without further ado|let that sink|wrapping up|that'?s all for now|exciting news|we'?re thrilled|don'?t forget to|in conclusion|as an ai|at the end of the day|it goes without saying|needless to say|in a world where|deep dive|here'?s what you need to know|let'?s take a look|in today'?s episode|journey together|unlock your|so anyway)\b/i;
+
+export function hasFluff(text: string) {
+  return FLUFF_RE.test(text);
+}
+
+
 function sentence(value: string) {
   const text = spoken(value);
   if (!text) return "";
@@ -69,10 +79,10 @@ export function cleanDescription(description: string) {
 }
 
 export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">) {
-  const lines = [`Next up: ${spoken(track.title)}.`];
-  const description = cleanDescription(track.description);
-  if (description) lines.push(sentence(description));
-  return lines.join(" ");
+  const title = spoken(track.title);
+  const hook = firstSentence(cleanDescription(track.description));
+  if (hook) return `Up next on ${ON_AIR_NAME}: ${title}. ${hook}`;
+  return `Up next on ${ON_AIR_NAME}: ${title}.`;
 }
 
 export function writeFallbackIntro(track: { title: string; artist: string }) {
@@ -80,49 +90,49 @@ export function writeFallbackIntro(track: { title: string; artist: string }) {
 }
 
 export function writeIdScript(ctx: ScriptContext) {
-  const zone = zonedParts(ctx.now, ctx.timeZone);
-  const hello =
-    daypart(zone.hour) === "night"
-      ? `You're with ${ctx.stationName}`
-      : `Good ${daypart(zone.hour)}. You're with ${ctx.stationName}`;
-  return `${hello}. I'm ${ctx.hostName}, with you from ${ctx.city}. This is a friends-only internet station: local headlines, the weather, songs from our library, and whatever you drop in the request box.`;
+  const time = spokenClock(ctx.now, ctx.timeZone);
+  const weather = ctx.brief.weather;
+  const tease = weather
+    ? ` Right now in ${ctx.city} it's ${weather.summary} and ${tempPhrase(weather.tempC)}.`
+    : ` You're in ${ctx.city}.`;
+  return `${ON_AIR_NAME}. ${time}.${tease} I'm ${ctx.hostName}.`;
 }
 
 export function writeWeatherScript(ctx: ScriptContext) {
   const weather = ctx.brief.weather;
   if (!weather) {
-    return `I'm ${ctx.hostName} in ${ctx.city}. I don't have a weather reading right now, so I won't guess the temperature.`;
+    return `${ON_AIR_NAME} in ${ctx.city}. I don't have a weather reading, so I won't guess.`;
   }
-  const zone = zonedParts(ctx.now, ctx.timeZone);
-  const hello =
-    daypart(zone.hour) === "night" ? `It's late in ${ctx.city}` : `Good ${daypart(zone.hour)} from ${ctx.city}`;
   const alerts = weather.alerts ?? [];
   const alertLine = alerts.length
-    ? ` Environment Canada has an alert for the Central Okanagan: ${spoken(alerts[0]!.title)}. ${firstSentence(alerts[0]!.summary)}`
+    ? ` Environment Canada alert for the Central Okanagan: ${spoken(alerts[0]!.title)}. ${firstSentence(alerts[0]!.summary)}`
     : "";
-  return `${hello}. Right now it's ${weather.summary} and ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. The wind is around ${Math.round(weather.windKmh)} kilometres an hour. Today runs from ${tempPhrase(weather.todayMin)} to ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow looks ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${alertLine} I'm ${ctx.hostName}.`;
+  const wind = weather.windKmh >= 30 ? ` Winds around ${Math.round(weather.windKmh)} kilometres an hour.` : "";
+  return `${ON_AIR_NAME}. It's ${weather.summary} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}. Today's high is ${tempPhrase(weather.todayMax)}, with a ${Math.round(weather.precipProb)} percent chance of precipitation. Sunset is ${clockLabel(weather.sunset)}. Tomorrow, ${weather.tomorrowSummary}, ${tempPhrase(weather.tomorrowMin)} to ${tempPhrase(weather.tomorrowMax)}.${wind}${alertLine}`;
 }
 
 export function writeNewsScript(ctx: ScriptContext) {
   const stories = ctx.brief.news.slice(0, 3);
   if (!stories.length) {
-    return `I'm ${ctx.hostName} in ${ctx.city}. I don't have a practical local, provincial, or national update that clearly affects daily life this hour, so I won't fill the time with filler headlines.`;
+    return `${ON_AIR_NAME} in ${ctx.city}. No new local or B.C. stories this hour.`;
   }
-  const lead = ctx.brief.newsStale
-    ? "Here are useful updates that are still worth knowing"
-    : "Here's what can actually affect daily life right now";
   const lines = stories.map((story) => {
+    const title = sentence(story.title);
     const detail = story.summary ? firstSentence(story.summary) : "";
-    const why = impactLine(impactKind(story.title, story.summary));
-    return [sentence(story.title), detail, `That's from ${spoken(story.source)}.`, why].filter(Boolean).join(" ");
+    const fact =
+      detail && !detail.toLowerCase().startsWith(story.title.toLowerCase().slice(0, 18).toLowerCase())
+        ? `${title} ${detail}`
+        : title;
+    return `${fact} That's from ${spoken(story.source)}.`;
   });
-  return `${lead}. ${lines.join(" ")} I'm ${ctx.hostName}.`;
+  const lead = ctx.brief.newsStale ? "A couple of stories still standing. " : "";
+  return `${lead}${lines.join(" ")}`;
 }
 
 export function writeEventsScript(ctx: ScriptContext) {
   const events = ctx.brief.events.slice(0, 3);
   if (!events.length) {
-    return `I don't have a useful community event listing for ${ctx.region} this hour, and I won't invent one. If you know what's on, use the request box.`;
+    return `${ON_AIR_NAME}. I don't have a community listing for ${ctx.region} this hour, and I won't invent one.`;
   }
   const lines = events
     .map((event) => {
@@ -130,7 +140,7 @@ export function writeEventsScript(ctx: ScriptContext) {
       return `${spoken(event.title)}. ${detail} That's from ${spoken(event.source)}.`.replace(/\s+/g, " ").trim();
     })
     .join(" ");
-  return `Looking around ${ctx.region}. ${lines} Details are linked on the player. Check with the venue before you go.`;
+  return `Around ${ctx.region}. ${lines}`;
 }
 
 export function nextBanterTheme(
@@ -169,20 +179,20 @@ export function writeBanterScript(ctx: ScriptContext) {
   if (theme === "sports") {
     const story = ctx.brief.sports[0];
     if (story) {
-      return `A sports note from around ${ctx.region}. ${sentence(story.title)} That's from ${spoken(story.source)}. I'm ${ctx.hostName}. Send the request box something local if you want it on air.`;
+      return `${ON_AIR_NAME}. ${sentence(story.title)} That's from ${spoken(story.source)}.`;
     }
   }
   if (theme === "community") {
     const event = ctx.brief.events[0];
     if (event) {
-      return `One community item worth knowing. ${sentence(event.title)} That's from ${spoken(event.source)}. I'm ${ctx.hostName}.`;
+      return `${ON_AIR_NAME}. ${sentence(event.title)} That's from ${spoken(event.source)}.`;
     }
   }
   if (theme === "history") {
-    return `A little local context. The Syilx Okanagan people have lived in this valley for a very long time, and Kelowna sits on the east side of the lake, with West Kelowna across the water. I'm ${ctx.hostName}. Send the request box something local if you want it on air.`;
+    return `${ON_AIR_NAME}. Kelowna sits on the east shore of the lake, West Kelowna across the water, on Syilx Okanagan land. I'm ${ctx.hostName}.`;
   }
   if (theme === "weather" && weather) {
-    return `A quick feel for the day: it's ${weather.summary} and about ${tempPhrase(weather.tempC)} in ${ctx.city}. Sunset is around ${clockLabel(weather.sunset)}. I'm ${ctx.hostName}. Send the request box something local if you want it on air.`;
+    return `${ON_AIR_NAME}. It's ${weather.summary} in ${ctx.city}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
   }
   if (theme === "everyday") {
     const cold = weather && weather.tempC <= 2;
@@ -191,13 +201,13 @@ export function writeBanterScript(ctx: ScriptContext) {
       ? "If you're heading out, give yourself a little extra time on the roads."
       : cold
         ? "It's a cold one, so dress for it if you're heading out."
-        : `It's ${daypart(zone.hour)} in ${ctx.city}, and the station is here in the background.`;
-    return `${tip} I'm ${ctx.hostName}. Send the request box something local if you want it on air.`;
+        : `It's ${daypart(zone.hour)} in ${ctx.city}.`;
+    return `${ON_AIR_NAME}. ${tip} I'm ${ctx.hostName}.`;
   }
   const temp = weather
     ? `It's ${weather.summary} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
     : `I'm in ${ctx.city}, and I don't have a fresh temperature.`;
-  return `${seasonalLine(ctx, zone.month)} ${temp} I'm ${ctx.hostName}. Send the request box something local if you want it on air.`;
+  return `${ON_AIR_NAME}. ${seasonalLine(ctx, zone.month)} ${temp} I'm ${ctx.hostName}.`;
 }
 
 export function writeRequestScript(ctx: ScriptContext) {
@@ -206,13 +216,13 @@ export function writeRequestScript(ctx: ScriptContext) {
   const who = request.name === "A listener" ? "A listener" : request.name;
   const asked = `${who} asked about ${spoken(request.text)}.`;
   if (!request.notes.length) {
-    return `From the request box. ${asked} I checked the local headlines and a public lookup, and I don't have a confirmed brief. I won't guess. If you have a detail, send it back through the box.`;
+    return `${ON_AIR_NAME}. ${asked} I checked the local sources I have, and I don't have a confirmed brief, so I won't guess.`;
   }
   const notes = request.notes
     .slice(0, 2)
     .map((note) => `From ${note.source}: ${spoken(note.text)}`)
     .join(" ");
-  return `From the request box. ${asked} ${notes} That's as far as I'll take it without inventing the rest.`;
+  return `${ON_AIR_NAME}. ${asked} ${notes}`;
 }
 
 export function writeTalk(topic: "id" | "weather" | "news" | "events" | "banter" | "request", ctx: ScriptContext) {

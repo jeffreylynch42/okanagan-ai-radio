@@ -34,7 +34,8 @@ export async function proxy(request: NextRequest) {
     path.startsWith("/api/requests") ||
     path.startsWith("/api/media") ||
     path.startsWith("/api/library") ||
-    path.startsWith("/music/");
+    path.startsWith("/music/") ||
+    path === "/stream";
 
   if (needsListener) {
     const adminPreview = path.startsWith("/api/library") && (await adminAllowed(request.cookies.get(ADMIN_COOKIE)?.value));
