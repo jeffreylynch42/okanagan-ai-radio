@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { PublicSegment, PublicState } from "@/lib/types";
+import { SongVote } from "@/components/song-vote";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -958,6 +959,7 @@ function SongCard({ segment, libraryCount }: { segment: PublicSegment; libraryCo
       ) : (
         <p className="text-sm text-muted-foreground">From the station library.</p>
       )}
+      {track.trackId ? <SongVote key={track.trackId} trackId={track.trackId} /> : null}
     </div>
   );
 }

@@ -56,6 +56,8 @@ export type PublicTrack = {
   license: string;
   licenseUrl: string;
   sourceUrl: string;
+  // Present only while a library song is playing so listeners can vote on it.
+  trackId?: string;
 };
 
 export type PublicSegment = {

@@ -18,6 +18,14 @@ type Track = {
   role?: "song" | "id";
 };
 
+type SongVoteRow = {
+  id: string;
+  title: string;
+  likes: number;
+  dislikes: number;
+  net: number;
+};
+
 function clockMs(ms: number) {
   const total = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -43,6 +51,7 @@ export function AdminLibrary() {
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [voteRows, setVoteRows] = useState<SongVoteRow[] | null>(null);
 
   const loadTracks = useCallback(async () => {
     const response = await fetch("/api/admin/tracks", { cache: "no-store" });
@@ -55,6 +64,13 @@ export function AdminLibrary() {
     setTracks(body.tracks);
     setTotalBytes(body.totalBytes);
     setPhase("ready");
+    const votes = await fetch("/api/admin/votes", { cache: "no-store" });
+    if (votes.ok) {
+      const payload = (await votes.json()) as { songs?: SongVoteRow[] };
+      setVoteRows(Array.isArray(payload.songs) ? payload.songs : []);
+    } else {
+      setVoteRows([]);
+    }
   }, []);
 
   useEffect(() => {
@@ -264,6 +280,7 @@ export function AdminLibrary() {
             move={move}
             remove={remove}
           />
+          <SongVotes rows={voteRows} />
         </>
       ) : null}
     </div>
@@ -352,3 +369,41 @@ function TrackGroup({
     </>
   );
 }
+
+function SongVotes({ rows }: { rows: SongVoteRow[] | null }) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-2xl">Song votes</h2>
+        <p className="text-xs text-muted-foreground">
+          {rows ? `${rows.length} song${rows.length === 1 ? "" : "s"}` : "Loading…"}
+        </p>
+      </div>
+      {!rows ? (
+        <p className="station-card p-5 text-sm text-muted-foreground">Counting likes and dislikes…</p>
+      ) : rows.length === 0 ? (
+        <p className="station-card p-5 text-sm text-muted-foreground">
+          No songs in the rotation yet. Votes will show up here once people start listening.
+        </p>
+      ) : (
+        <ol className="space-y-3">
+          {rows.map((row) => (
+            <li key={row.id} className="station-card flex items-start justify-between gap-3 p-4">
+              <div className="min-w-0">
+                <h3 className="font-display text-xl">{row.title}</h3>
+                <p className="text-sm text-muted-foreground">
+                  {row.likes} like{row.likes === 1 ? "" : "s"} · {row.dislikes} dislike{row.dislikes === 1 ? "" : "s"}
+                </p>
+              </div>
+              <p className="shrink-0 text-sm text-primary">
+                Net {row.net > 0 ? "+" : ""}
+                {row.net}
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
