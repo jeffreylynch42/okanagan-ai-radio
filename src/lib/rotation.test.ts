@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { chooseTrackIndex, emptyBag, familySpacing, songFamily, takeFromBag } from "./rotation";
+import { tracksTooSimilar, type TrackVariety } from "./variety";
 
 describe("songFamily", () => {
   it("strips common version suffixes and ignores case", () => {
@@ -116,5 +117,71 @@ describe("deterministic shuffle bag", () => {
       seen.add(next.id);
     }
     assert.ok(seen.has("z"));
+  });
+});
+
+describe("variety rotation spacing", () => {
+  const library: { id: string; title: string; variety: TrackVariety }[] = [
+    { id: "a", title: "Mid Male Acoustic One", variety: { vocal: "male", tempoBpm: 108, tempoBand: "mid", leadInstrument: "acoustic-guitar" } },
+    { id: "b", title: "Mid Male Acoustic Two", variety: { vocal: "male", tempoBpm: 112, tempoBand: "mid", leadInstrument: "acoustic-guitar" } },
+    { id: "c", title: "Female Fiddle Two-Step", variety: { vocal: "female", tempoBpm: 122, tempoBand: "upbeat", leadInstrument: "fiddle" } },
+    { id: "d", title: "Duet Rail Trail", variety: { vocal: "duet", tempoBpm: 95, tempoBand: "mid", leadInstrument: "acoustic-guitar" } },
+    { id: "e", title: "Female Steel Ballad", variety: { vocal: "female", tempoBpm: 74, tempoBand: "ballad", leadInstrument: "pedal-steel" } },
+    { id: "f", title: "Male Tele Two-Step", variety: { vocal: "male", tempoBpm: 120, tempoBand: "upbeat", leadInstrument: "telecaster" } },
+  ];
+
+  it("does not play two similar songs back to back when a contrast exists", () => {
+    const first = chooseTrackIndex(library, 0, []);
+    assert.equal(library[first]!.title, "Mid Male Acoustic One");
+    const second = chooseTrackIndex(
+      library,
+      first + 1,
+      [songFamily(library[first]!.title)],
+      [library[first]!.variety],
+    );
+    assert.equal(tracksTooSimilar(library[first]!.variety, library[second]!.variety), false);
+    assert.notEqual(library[second]!.id, "b");
+  });
+
+  it("keeps takeFromBag from stacking similar songs, and still plays every song once per cycle", () => {
+    let bag = emptyBag();
+    const recentFamilies: string[] = [];
+    const recentVarieties: TrackVariety[] = [];
+    const order: string[] = [];
+    for (let i = 0; i < 18; i += 1) {
+      const next = takeFromBag(library, bag, recentFamilies, recentVarieties)!;
+      bag = next.bag;
+      const track = library.find((item) => item.id === next.id)!;
+      if (recentVarieties.length) {
+        const candidates = library.filter((item) => item.id === next.id || next.bag.queue.includes(item.id));
+        const hadContrast = candidates.some(
+          (item) => item.id !== next.id && !tracksTooSimilar(recentVarieties.at(-1), item.variety),
+        );
+        if (hadContrast) {
+          assert.equal(tracksTooSimilar(recentVarieties.at(-1), track.variety), false);
+        }
+      }
+      order.push(next.id);
+      recentFamilies.push(songFamily(track.title));
+      recentVarieties.push(track.variety);
+    }
+    assert.deepEqual([...order.slice(0, 6)].sort(), ["a", "b", "c", "d", "e", "f"]);
+    assert.deepEqual([...order.slice(6, 12)].sort(), ["a", "b", "c", "d", "e", "f"]);
+  });
+
+  it("does not repeat a song within about half the library", () => {
+    const spacing = familySpacing(library.length, library.length);
+    let bag = emptyBag();
+    const recentFamilies: string[] = [];
+    const window: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const next = takeFromBag(library, bag, recentFamilies)!;
+      bag = next.bag;
+      const family = songFamily(library.find((item) => item.id === next.id)!.title);
+      assert.equal(window.includes(family), false);
+      window.push(family);
+      if (window.length > spacing) window.shift();
+      recentFamilies.push(family);
+    }
   });
 });

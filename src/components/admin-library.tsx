@@ -6,6 +6,7 @@ import { AdminCallins } from "@/components/admin-callins";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { LEAD_INSTRUMENTS, TEMPO_BANDS, VOCAL_TYPES, type TrackVariety } from "@/lib/library-model";
 
 type Track = {
   id: string;
@@ -17,6 +18,7 @@ type Track = {
   bytes: number;
   createdAt: number;
   role?: "song" | "id";
+  variety?: TrackVariety;
 };
 
 type SongVoteRow = {
@@ -49,6 +51,7 @@ export function AdminLibrary() {
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [stationId, setStationId] = useState(false);
+  const [variety, setVariety] = useState<TrackVariety>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -126,6 +129,12 @@ export function AdminLibrary() {
     body.set("credit", credit);
     body.set("description", description);
     body.set("role", stationId ? "id" : "song");
+    if (variety.vocal) body.set("vocal", variety.vocal);
+    if (variety.tempoBand) body.set("tempoBand", variety.tempoBand);
+    if (variety.leadInstrument) body.set("leadInstrument", variety.leadInstrument);
+    if (variety.feel) body.set("feel", variety.feel);
+    if (variety.key) body.set("key", variety.key);
+    if (variety.tempoBpm != null) body.set("tempoBpm", String(variety.tempoBpm));
     setBusy(true);
     const response = await fetch("/api/admin/tracks", { method: "POST", body });
     const payload = (await response.json().catch(() => ({}))) as { error?: string };
@@ -140,6 +149,7 @@ export function AdminLibrary() {
     setDescription("");
     setFile(null);
     setStationId(false);
+    setVariety({});
     await loadTracks();
   }
 
@@ -152,6 +162,17 @@ export function AdminLibrary() {
     if (!response.ok) return;
     const body = (await response.json()) as { tracks: Track[] };
     setTracks(body.tracks);
+  }
+
+  async function saveVariety(id: string, next: TrackVariety) {
+    const response = await fetch(`/api/admin/tracks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ variety: next }),
+    });
+    if (!response.ok) return;
+    const body = (await response.json()) as { track: Track };
+    setTracks((current) => current.map((track) => (track.id === body.track.id ? { ...track, ...body.track } : track)));
   }
 
   async function remove(id: string) {
@@ -248,6 +269,7 @@ export function AdminLibrary() {
               />
               <span className="mt-1 block text-xs text-muted-foreground">{description.length}/280</span>
             </label>
+            <VarietyFields value={variety} onChange={setVariety} />
             <label className="flex items-start gap-2 text-sm text-foreground">
               <input
                 type="checkbox"
@@ -272,6 +294,7 @@ export function AdminLibrary() {
             setConfirmId={setConfirmId}
             move={move}
             remove={remove}
+            saveVariety={saveVariety}
           />
           <TrackGroup
             title="Station IDs"
@@ -298,6 +321,7 @@ function TrackGroup({
   setConfirmId,
   move,
   remove,
+  saveVariety,
 }: {
   title: string;
   empty: string;
@@ -307,6 +331,7 @@ function TrackGroup({
   setConfirmId: (id: string | null) => void;
   move: (id: string, direction: "up" | "down") => Promise<void>;
   remove: (id: string) => Promise<void>;
+  saveVariety?: (id: string, variety: TrackVariety) => Promise<void>;
 }) {
   return (
     <>
@@ -349,6 +374,9 @@ function TrackGroup({
               </div>
               {track.credit ? <p className="text-sm text-primary">{track.credit}</p> : null}
               {track.description ? <p className="text-sm text-foreground/90">{track.description}</p> : null}
+              {saveVariety ? (
+                <TrackVarietyEditor track={track} onSave={(next) => saveVariety(track.id, next)} />
+              ) : null}
               <audio controls preload="metadata" src={`/api/library/${track.id}`} className="w-full" />
               {confirmId === track.id ? (
                 <div className="flex gap-2">
@@ -409,3 +437,123 @@ function SongVotes({ rows }: { rows: SongVoteRow[] | null }) {
   );
 }
 
+const VOCAL_LABELS: Record<(typeof VOCAL_TYPES)[number], string> = {
+  male: "Male",
+  female: "Female",
+  duet: "Duet",
+};
+
+const TEMPO_LABELS: Record<(typeof TEMPO_BANDS)[number], string> = {
+  ballad: "Ballad",
+  mid: "Mid",
+  upbeat: "Upbeat",
+};
+
+const LEAD_LABELS: Record<(typeof LEAD_INSTRUMENTS)[number], string> = {
+  "acoustic-guitar": "Acoustic guitar",
+  piano: "Piano",
+  fiddle: "Fiddle",
+  "pedal-steel": "Pedal steel",
+  telecaster: "Telecaster",
+  mandolin: "Mandolin",
+};
+
+function VarietyFields({
+  value,
+  onChange,
+}: {
+  value: TrackVariety;
+  onChange: (value: TrackVariety) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 text-sm">
+      <label className="block">
+        <span className="mb-1 block text-muted-foreground">Vocal</span>
+        <select
+          className="w-full rounded-md border border-input bg-background px-2 py-2"
+          value={value.vocal ?? ""}
+          onChange={(event) =>
+            onChange({ ...value, vocal: (event.target.value || undefined) as TrackVariety["vocal"] })
+          }
+          aria-label="Vocal"
+        >
+          <option value="">Not set</option>
+          {VOCAL_TYPES.map((item) => (
+            <option key={item} value={item}>
+              {VOCAL_LABELS[item]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="mb-1 block text-muted-foreground">Tempo</span>
+        <select
+          className="w-full rounded-md border border-input bg-background px-2 py-2"
+          value={value.tempoBand ?? ""}
+          onChange={(event) =>
+            onChange({ ...value, tempoBand: (event.target.value || undefined) as TrackVariety["tempoBand"] })
+          }
+          aria-label="Tempo"
+        >
+          <option value="">Not set</option>
+          {TEMPO_BANDS.map((item) => (
+            <option key={item} value={item}>
+              {TEMPO_LABELS[item]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="col-span-2 block">
+        <span className="mb-1 block text-muted-foreground">Lead instrument</span>
+        <select
+          className="w-full rounded-md border border-input bg-background px-2 py-2"
+          value={value.leadInstrument ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...value,
+              leadInstrument: (event.target.value || undefined) as TrackVariety["leadInstrument"],
+            })
+          }
+          aria-label="Lead instrument"
+        >
+          <option value="">Not set</option>
+          {LEAD_INSTRUMENTS.map((item) => (
+            <option key={item} value={item}>
+              {LEAD_LABELS[item]}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+function TrackVarietyEditor({
+  track,
+  onSave,
+}: {
+  track: Track;
+  onSave: (variety: TrackVariety) => Promise<void>;
+}) {
+  const [value, setValue] = useState<TrackVariety>(track.variety ?? {});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setValue(track.variety ?? {});
+  }, [track.id, track.variety]);
+
+  async function save() {
+    setBusy(true);
+    await onSave(value);
+    setBusy(false);
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border/60 p-3">
+      <p className="text-xs text-muted-foreground">Spacing. Keep similar songs from playing back to back.</p>
+      <VarietyFields value={value} onChange={setValue} />
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void save()}>
+        {busy ? "Saving…" : "Save spacing"}
+      </Button>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { moveTrack } from "@/lib/library";
+import { moveTrack, toAdminTrack } from "@/lib/library";
 
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as { id?: unknown; direction?: unknown } | null;
@@ -10,17 +10,5 @@ export async function POST(request: NextRequest) {
   }
   const tracks = await moveTrack(id, direction);
   if (!tracks) return NextResponse.json({ error: "That song can't move any further." }, { status: 400 });
-  return NextResponse.json({
-    tracks: tracks.map((track) => ({
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      credit: track.credit,
-      description: track.description,
-      durationMs: track.durationMs,
-      bytes: track.bytes,
-      createdAt: track.createdAt,
-      role: track.role === "id" ? "id" : "song",
-    })),
-  });
+  return NextResponse.json({ tracks: tracks.map(toAdminTrack) });
 }

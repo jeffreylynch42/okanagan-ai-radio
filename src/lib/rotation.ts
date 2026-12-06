@@ -1,3 +1,5 @@
+import { tracksTooSimilar, type TrackVariety } from "@/lib/variety";
+
 export function songFamily(title: string) {
   let text = title
     .toLowerCase()
@@ -30,23 +32,47 @@ export function familySpacing(trackCount: number, familyCount: number) {
   return Math.min(half, familyCount - 1, trackCount - 1);
 }
 
+export type RotatableTrack = {
+  title: string;
+  variety?: TrackVariety;
+};
+
 export function chooseTrackIndex(
-  tracks: { title: string }[],
+  tracks: RotatableTrack[],
   startIndex: number,
   recentFamilies: string[],
+  recentVarieties: TrackVariety[] = [],
+  librarySize?: { trackCount: number; familyCount: number },
 ) {
   if (!tracks.length) return 0;
   const families = tracks.map((track) => songFamily(track.title));
-  const unique = new Set(families).size;
-  const spacing = familySpacing(tracks.length, unique);
+  const unique = librarySize?.familyCount ?? new Set(families).size;
+  const spacing = familySpacing(librarySize?.trackCount ?? tracks.length, unique);
   const blocked = new Set(recentFamilies.slice(-spacing));
+  const lastVariety = recentVarieties.at(-1);
   const count = tracks.length;
   const start = ((startIndex % count) + count) % count;
 
-  for (let step = 0; step < count; step += 1) {
-    const index = (start + step) % count;
-    if (!blocked.has(families[index]!)) return index;
-  }
+  const pick = (checkSimilar: boolean) => {
+    for (let step = 0; step < count; step += 1) {
+      const index = (start + step) % count;
+      if (blocked.has(families[index]!)) continue;
+      if (
+        checkSimilar &&
+        lastVariety &&
+        tracksTooSimilar(tracks[index]?.variety, lastVariety)
+      ) {
+        continue;
+      }
+      return index;
+    }
+    return null;
+  };
+
+  const spaced = pick(true);
+  if (spaced != null) return spaced;
+  const relaxed = pick(false);
+  if (relaxed != null) return relaxed;
 
   const last = recentFamilies.at(-1);
   for (let step = 0; step < count; step += 1) {
@@ -103,9 +129,10 @@ export function shuffleSeeded<T>(items: T[], seed: number) {
  * version of it) is never picked right after itself.
  */
 export function takeFromBag(
-  tracks: { id: string; title: string }[],
+  tracks: { id: string; title: string; variety?: TrackVariety }[],
   bag: TrackBag,
   recentFamilies: string[],
+  recentVarieties: TrackVariety[] = [],
 ): { id: string; bag: TrackBag } | null {
   if (!tracks.length) return null;
   const known = new Set(tracks.map((track) => track.id));
@@ -131,7 +158,13 @@ export function takeFromBag(
 
   const byId = new Map(tracks.map((track) => [track.id, track]));
   const candidates = queue.map((id) => byId.get(id)!);
-  const pick = candidates[chooseTrackIndex(candidates, 0, recentFamilies)]!;
+  const unique = new Set(tracks.map((track) => songFamily(track.title))).size;
+  const pick = candidates[
+    chooseTrackIndex(candidates, 0, recentFamilies, recentVarieties, {
+      trackCount: tracks.length,
+      familyCount: unique,
+    })
+  ]!;
   return {
     id: pick.id,
     bag: { cycle, queue: queue.filter((id) => id !== pick.id), done: [...done, pick.id] },
