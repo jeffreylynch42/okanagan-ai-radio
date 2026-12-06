@@ -59,4 +59,17 @@ describe("variety similarity", () => {
     assert.equal(resolved.tempoBand, "ballad");
     assert.equal(resolved.leadInstrument, "piano");
   });
+
+  it("fills in the audit for the new variety songs", () => {
+    const twoStep = resolveVariety({ title: "Saturday Two-Step in Penticton" });
+    assert.equal(twoStep.vocal, "female");
+    assert.equal(twoStep.tempoBand, "upbeat");
+    assert.equal(twoStep.leadInstrument, "fiddle");
+    const trail = resolveVariety({ title: "You and Me on the Rail Trail" });
+    assert.equal(trail.vocal, "duet");
+    const bus = resolveVariety({ title: "The Early Bus from Lake Country" });
+    assert.equal(bus.vocal, "female");
+    assert.equal(bus.tempoBand, "ballad");
+    assert.equal(bus.leadInstrument, "pedal-steel");
+  });
 });
