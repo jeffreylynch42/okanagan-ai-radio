@@ -27,7 +27,9 @@ import {
 } from "@/lib/script";
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
-import { availableVoice, estimateSpeechMs, mediaPath, synthesize } from "@/lib/tts";
+import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
+import { banterMentionsHost, banterScript, writeBanter, type Speaker, type Turn } from "@/lib/banter";
+import { spokenClock } from "@/lib/time";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
 
@@ -42,6 +44,8 @@ const SKIPPED_TALK_MS = 40_000;
 const IDLE_ID_EVERY = 5;
 const MAX_CATCHUP_MS = 7 * 24 * 3600_000;
 const MAX_CATCHUP_STEPS = 8000;
+// Of every three news/stats/roads/weather breaks, two are a two-host exchange and one is a solo line.
+const DUO_PATTERN = [true, false, true] as const;
 
 type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request" | "update";
 
@@ -125,6 +129,9 @@ class Station {
   private lastEngine: PublicState["voice"] | null = null;
   private streamListeners = new Map<string, number>();
   private idleCount = 0;
+  private updateCount = 0;
+  private duoCount = 0;
+  private introCount = 0;
 
 
   start() {
@@ -646,7 +653,11 @@ class Station {
   }
 
   private async introSegment(choice: Choice, startTime: number, script: string): Promise<Segment> {
-    const spoken = await this.speak(script);
+    // Intros that do not name Luke alternate between the two hosts, so both voices are heard solo too.
+    const config = loadConfig();
+    const role: VoiceRole =
+      config.banterEnabled && !mentionsHost(script, config.hostName) && this.introCount++ % 2 === 1 ? "cohost" : "host";
+    const spoken = await this.speak(script, role);
     return {
       id: randomUUID(),
       kind: "talk",
@@ -723,6 +734,7 @@ class Station {
     this.hostPhraseIndex += 1;
     let draft: string;
     let title = config.stationName;
+    let updateCategory: string | null = null;
     if (active === "update") {
       const pick = pickUpdate({
         brief,
@@ -737,6 +749,7 @@ class Station {
       });
       draft = pick.script;
       title = pick.title;
+      updateCategory = pick.category;
       stories = pick.stories
         .filter((story: { title: string; url: string; source: string }) => story.url)
         .map((story: { title: string; url: string; source: string }) => ({
@@ -780,6 +793,31 @@ class Station {
       };
       title = titles[active];
     }
+    let duo: { script: string; audioUrl: string | null; durationMs: number } | null = null;
+    if (active === "update" && updateCategory && updateCategory !== "backsell" && config.banterEnabled) {
+      const wantDuo = DUO_PATTERN[this.updateCount % DUO_PATTERN.length];
+      this.updateCount += 1;
+      if (wantDuo) duo = await this.duoBreak(draft, updateCategory, ctx.now);
+    }
+    if (duo) {
+      if (request) {
+        const queued = this.requests.find((item) => item.id === request.id);
+        if (queued) queued.status = "on-air";
+      }
+      return {
+        id: randomUUID(),
+        kind: "talk",
+        topic: active,
+        title,
+        script: duo.script,
+        audioUrl: duo.audioUrl,
+        startTime,
+        durationMs: duo.durationMs,
+        track: null,
+        stories: stories.filter((story) => story.url),
+        request,
+      };
+    }
     const rewritten = active === "id" || active === "update" ? { text: draft } : await maybeRewrite(draft);
     this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
     const spoken = await this.speak(rewritten.text);
@@ -802,8 +840,60 @@ class Station {
     };
   }
 
-  private async speak(script: string) {
-    const audio = await synthesize(script);
+  // A two-host version of a desk line. Null when the writing step or either voice fails;
+  // the caller then airs the single-host line exactly as before.
+  private async duoBreak(source: string, category: string, now: Date) {
+    const config = loadConfig();
+    const opener: Speaker = this.duoCount % 2 === 0 ? "host" : "cohost";
+    const written = await writeBanter({
+      source,
+      category,
+      clock: spokenClock(now, config.timezone),
+      lastSongTitle: this.aired.lastSongTitle,
+      opener,
+    });
+    if (!written.ok) {
+      console.log(`[radio] duo fell back to solo (${written.reason})`);
+      return null;
+    }
+    const audio = await synthesizeDialogue(written.turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    if (!audio) return null;
+    this.duoCount += 1;
+    this.lastEngine = audio.engine;
+    this.lastHostMentioned = banterMentionsHost(written.turns, config.hostName);
+    return {
+      script: banterScript(written.turns, config.hostName, config.cohostName),
+      audioUrl: audio.url as string | null,
+      durationMs: audio.durationMs,
+      turns: written.turns,
+      via: written.via,
+    };
+  }
+
+  // Admin check: write and render one two-host break from the current desk without airing it.
+  async previewDuo() {
+    const config = loadConfig();
+    const brief = await this.ensureBrief();
+    const now = new Date();
+    const pick = pickUpdate({
+      brief,
+      aired: this.aired.items,
+      lastCategory: this.aired.lastCategory,
+      lastSongTitle: this.aired.lastSongTitle,
+      phraseIndex: this.aired.phraseIndex + this.duoCount,
+      now,
+      timeZone: config.timezone,
+      hostName: config.hostName,
+      mentionHost: false,
+    });
+    if (pick.category === "backsell") return { ok: false as const, reason: "nothing to talk about", source: pick.script };
+    const duo = await this.duoBreak(pick.script, pick.category, now);
+    if (!duo) return { ok: false as const, reason: "fell back to solo", source: pick.script };
+    return { ok: true as const, category: pick.category, source: pick.script, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+  }
+
+  private async speak(script: string, role: VoiceRole = "host") {
+    const audio = await synthesize(script, role);
     if (audio) {
       this.lastEngine = audio.engine;
       return { audioUrl: audio.url, durationMs: audio.durationMs };

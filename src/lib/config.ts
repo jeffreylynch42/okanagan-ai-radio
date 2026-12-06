@@ -16,6 +16,10 @@ export type AppConfig = {
   ttsModel: string;
   ttsVoice: string;
   ttsInstructions: string;
+  cohostName: string;
+  cohostVoice: string;
+  cohostInstructions: string;
+  banterEnabled: boolean;
   libraryDir: string;
   contentRefreshMs: number;
   requestLimitPerHour: number;
@@ -60,6 +64,14 @@ export function loadConfig(): AppConfig {
     ttsBaseUrl: ttsBase,
     ...ttsChoice(),
     ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || ttsInstructionsFor(hostName),
+    cohostName: process.env.COHOST_NAME?.trim() || COHOST_NAME,
+    // Same model and price as Luke, a clearly different (female) voice.
+    cohostVoice: process.env.COHOST_VOICE?.trim() || COHOST_VOICE,
+    cohostInstructions:
+      process.env.COHOST_TTS_INSTRUCTIONS?.trim() ||
+      cohostInstructionsFor(process.env.COHOST_NAME?.trim() || COHOST_NAME, hostName),
+    // Two-host banter needs the writing step. BANTER_DISABLE=1 turns it off.
+    banterEnabled: Boolean(llmKey) && process.env.BANTER_DISABLE !== "1",
     libraryDir: process.env.LIBRARY_DIR?.trim() || "",
     contentRefreshMs: Math.max(5, num(process.env.CONTENT_REFRESH_MINUTES, 15)) * 60_000,
     requestLimitPerHour: Math.max(1, num(process.env.REQUEST_LIMIT_PER_HOUR, 6)),
@@ -74,6 +86,19 @@ export function ttsInstructionsFor(hostName: string) {
 }
 
 export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);
+
+// Co-host. Kal Lake is the next lake up the valley from Luke's lakeshore. Override with COHOST_NAME.
+export const COHOST_NAME = "Kalamalka Kate";
+export const COHOST_VOICE = "coral";
+
+// First names the two use with each other on air.
+export function shortName(name: string) {
+  return name.trim().split(/\s+/).at(-1) ?? name;
+}
+
+export function cohostInstructionsFor(cohostName: string, hostName: string) {
+  return `You are ${cohostName}, co-host of a small-town country radio station, Okanagan Radio in Kelowna, trading lines with your on-air partner ${shortName(hostName)}. Bright, quick and warm, with a real smile in your voice and a playful, teasing edge, like the friend who always has a comeback. Lively, natural pace, conversational, reacting to what was just said. Not cheesy, not shouty, no ad-announcer hype. For news, roads and numbers, stay clear and straight but warm. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
+}
 
 // Brighter, more expressive male voice on the same model at the same price.
 const BRIGHT_VOICE = "verse";

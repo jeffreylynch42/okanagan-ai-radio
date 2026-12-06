@@ -1,0 +1,271 @@
+// Two-host breaks. gpt-4o-mini turns one already-vetted desk item into a short exchange
+// between Luke and his co-host. The facts come only from that item: every number and
+// proper name in the output must already be in it, or the deterministic single-host line airs.
+import { createHash } from "crypto";
+import { COHOST_NAME, HOST_NAME, loadConfig, shortName } from "@/lib/config";
+import { MAX_SENTENCE_WORDS, splitSentences, wordsIn } from "@/lib/desk";
+import { hasFluff, ON_AIR_NAME } from "@/lib/script";
+
+export type Speaker = "host" | "cohost";
+export type Turn = { speaker: Speaker; text: string };
+
+export const BANTER_MAX_WORDS = 90;
+export const BANTER_MAX_TURN_WORDS = 42;
+export const BANTER_MIN_TURNS = 2;
+export const BANTER_MAX_TURNS = 4;
+// gpt-4o-mini: ~90 spoken words is ~130 output tokens. The cap only stops a runaway reply.
+export const BANTER_MAX_TOKENS = 220;
+// Hard ceiling on writing calls per UTC day, whatever the schedule does. 300 calls is about
+// US$0.05 a day at gpt-4o-mini prices.
+export const BANTER_DAILY_CALL_CAP = 300;
+const CACHE_TTL_MS = 12 * 3600_000;
+const CACHE_MAX = 300;
+
+export type BanterInput = {
+  // The single-host line the desk wrote. It is the only source of facts.
+  source: string;
+  // The kind of item, for tone: local, weather, roads, wider, stats, events.
+  category: string;
+  clock: string;
+  lastSongTitle: string | null;
+  hostName?: string;
+  cohostName?: string;
+  // Rotate who opens so it is not always Luke.
+  opener: Speaker;
+};
+
+export function banterSystemPrompt(hostName = HOST_NAME, cohostName = COHOST_NAME) {
+  const luke = shortName(hostName);
+  const kate = shortName(cohostName);
+  return `You write one short live break for two partners on ${ON_AIR_NAME}, a small-town country station in Kelowna, B.C.: ${hostName} (${luke}) and ${cohostName} (${kate}). They are old friends on air: warm, upbeat and quick, with friendly teasing and real reactions, like good small-town country radio. Never cheesy, never hype.
+Format: 2 to 4 lines, each line starting "${luke.toUpperCase()}:" or "${kate.toUpperCase()}:", speakers alternating. Under 80 words in total. Short spoken sentences, contractions, Canadian English.
+FACTS: use only the facts in the SOURCE. Do not add any number, date, day, name, place, organization, cause, quote or detail that is not in the SOURCE. Keep every number exactly as the SOURCE says it, written in digits. If the SOURCE credits an outlet ("That's from CBC"), one line must name that outlet. Reactions and opinions are fine ("That's a lot of houses", "Drive careful out there"), new facts are not.
+For stats, keep the time words the SOURCE uses ("last month", "a year earlier").
+A song may only be named by its title, and only if the SOURCE or SONG names it. Never say who made, wrote, sang or generated a song. Never mention AI, Suno, computers or scripts.
+The banter is about the item, plus at most one quick personal reaction or tease between the two. Do not invent personal stories, plans, families or events.
+Say "${ON_AIR_NAME}" at most once. Say the time only if CLOCK is used, at most once.
+Banned: "folks", "stay tuned", "let's dive in", "it's important to note", "whether you're", "vibes", "cozy", "buckle up", "sit back", "can't wait", "amazing", "incredible", "fantastic", exclamation-mark hype, emoji, stage directions, sound effects, laughter in brackets.
+Output only the lines.`;
+}
+
+export function banterUserPrompt(input: BanterInput) {
+  const luke = shortName(input.hostName ?? HOST_NAME).toUpperCase();
+  const kate = shortName(input.cohostName ?? COHOST_NAME).toUpperCase();
+  return [
+    `KIND: ${input.category}`,
+    `CLOCK: ${input.clock}`,
+    input.lastSongTitle ? `SONG (just played, title only): ${input.lastSongTitle}` : "SONG: none",
+    `OPENS: ${input.opener === "host" ? luke : kate}`,
+    `SOURCE: ${input.source}`,
+  ].join("\n");
+}
+
+const SPEAKER_RE = /^\s*\**\s*([A-Za-z][A-Za-z .'-]{0,30}?)\s*\**\s*:\s*(.+)$/;
+
+export function parseBanter(raw: string, hostName = HOST_NAME, cohostName = COHOST_NAME): Turn[] | null {
+  const host = new Set([hostName.toLowerCase(), shortName(hostName).toLowerCase()]);
+  const cohost = new Set([cohostName.toLowerCase(), shortName(cohostName).toLowerCase()]);
+  const turns: Turn[] = [];
+  for (const line of raw.split(/\n+/)) {
+    if (!line.trim()) continue;
+    const m = SPEAKER_RE.exec(line);
+    if (!m) return null;
+    const who = m[1]!.trim().toLowerCase();
+    const speaker: Speaker | null = host.has(who) ? "host" : cohost.has(who) ? "cohost" : null;
+    if (!speaker) return null;
+    const text = cleanTurn(m[2]!);
+    if (!text) return null;
+    const prev = turns.at(-1);
+    if (prev && prev.speaker === speaker) prev.text = `${prev.text} ${text}`;
+    else turns.push({ speaker, text });
+  }
+  return turns.length ? turns : null;
+}
+
+function cleanTurn(value: string) {
+  let text = value
+    .replace(/\([^)]*\)|\[[^\]]*\]|\*[^*]*\*/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u2014|\u2013/g, ", ")
+    .replace(/!{2,}/g, "!")
+    .replace(/\s+/g, " ")
+    .trim();
+  if ((text.startsWith('"') && text.endsWith('"')) && text.length > 2) text = text.slice(1, -1).trim();
+  text = text.replace(/\s+([,.;:!?])/g, "$1");
+  if (text && !/[.!?]["')]*$/.test(text)) text = `${text}.`;
+  return text;
+}
+
+function numberTokens(value: string) {
+  return new Set(
+    (value.replace(/(\d),(\d{3})/g, "$1$2").match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n))),
+  );
+}
+
+const NUMBER_WORDS =
+  /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|dozen|half|quarter|double|triple|twice)\b/gi;
+
+const WEEKDAY_MONTH =
+  /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december|yesterday|tomorrow|tonight|this morning|this afternoon|weekend)\b/gi;
+
+// Words a host can say without them being a new fact.
+const NAME_OK = new Set([
+  "i", "i'm", "i'd", "i'll", "i've", "okanagan", "radio", "kelowna", "b.c", "b.c.", "bc", "canada", "canadian",
+  "canadians", "ok", "okay", "oh", "hey", "yeah", "yep", "well", "wow", "so", "and", "but", "now", "alright",
+]);
+
+function properNouns(text: string) {
+  const out: string[] = [];
+  for (const sentence of splitSentences(text)) {
+    const words = sentence.split(/\s+/);
+    words.forEach((raw, index) => {
+      const word = raw.replace(/^[^A-Za-z]+|[^A-Za-z.']+$/g, "").replace(/'s$/, "");
+      if (index === 0 || !word || !/^[A-Z]/.test(word)) return;
+      if (NAME_OK.has(word.toLowerCase())) return;
+      out.push(word);
+    });
+  }
+  return out;
+}
+
+export function banterProblems(turns: Turn[], input: BanterInput): string[] {
+  const problems: string[] = [];
+  const hostName = input.hostName ?? HOST_NAME;
+  const cohostName = input.cohostName ?? COHOST_NAME;
+  if (turns.length < BANTER_MIN_TURNS || turns.length > BANTER_MAX_TURNS) problems.push("turns");
+  if (!turns.some((t) => t.speaker === "host") || !turns.some((t) => t.speaker === "cohost")) problems.push("one voice");
+  const all = turns.map((t) => t.text).join(" ");
+  const total = wordsIn(all);
+  if (total > BANTER_MAX_WORDS) problems.push("too long");
+  if (total < 14) problems.push("too short");
+  if (hasFluff(all)) problems.push("banned phrase");
+  if (/https?:\/\/|www\./i.test(all)) problems.push("url");
+  if (/\b(suno|a\.?\s?i\.?|artificial intelligence|chat ?gpt|openai|algorithm|generated|robot|computer[- ]?voice|script)\b/i.test(all)) {
+    problems.push("credit");
+  }
+  if (/\b(sung|written|performed|recorded|produced) by\b|\bby the (band|artist)\b/i.test(all)) problems.push("song credit");
+  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}#@]/u.test(all)) problems.push("symbols");
+  if ((all.match(/!/g) ?? []).length > 2) problems.push("hype");
+  if (/\.\.|,,|\s,|\bundefined\b|\bnull\b|\[object/.test(all)) problems.push("malformed");
+  for (const t of turns) {
+    if (wordsIn(t.text) > BANTER_MAX_TURN_WORDS) problems.push("long turn");
+    for (const s of splitSentences(t.text)) if (wordsIn(s) > MAX_SENTENCE_WORDS + 6) problems.push("long sentence");
+  }
+  // Facts: every figure must be in the source.
+  const sourceNumbers = numberTokens(`${input.source} ${input.clock}`);
+  for (const n of numberTokens(all)) if (!sourceNumbers.has(n)) problems.push(`new number ${n}`);
+  const sourceLower = `${input.source} ${input.clock} ${input.lastSongTitle ?? ""}`.toLowerCase();
+  for (const m of all.matchAll(NUMBER_WORDS)) {
+    if (!sourceLower.includes(m[0].toLowerCase())) problems.push(`new number word ${m[0]}`);
+  }
+  const night = /\bat night\b/i.test(input.clock);
+  for (const m of all.matchAll(WEEKDAY_MONTH)) {
+    if (night && /^tonight$/i.test(m[0])) continue;
+    if (!sourceLower.includes(m[0].toLowerCase())) problems.push(`new date ${m[0]}`);
+  }
+  const allowedNames = `${sourceLower} ${hostName.toLowerCase()} ${cohostName.toLowerCase()}`;
+  for (const name of properNouns(all)) {
+    if (!allowedNames.includes(name.toLowerCase().replace(/\.$/, ""))) problems.push(`new name ${name}`);
+  }
+  // The outlet the desk credited must still be credited.
+  const credit = creditedOutlet(input.source);
+  if (credit && !all.toLowerCase().includes(credit.toLowerCase())) problems.push("lost source");
+  // Song titles only, and only the one we played.
+  if (/\bthat was\b/i.test(all) && input.lastSongTitle && !all.toLowerCase().includes(input.lastSongTitle.toLowerCase())) {
+    problems.push("wrong song");
+  }
+  if ((all.match(new RegExp(ON_AIR_NAME, "gi")) ?? []).length > 1) problems.push("station twice");
+  return [...new Set(problems)];
+}
+
+// The outlet a desk line credits ("From Castanet: ...", "That's from the B.C. government."), without "the".
+export function creditedOutlet(source: string) {
+  const m =
+    /(?:That's (?:from|according to|per)|^From|\. From) (.+?)(?::|\.(?=\s+(?:It's|Okanagan Radio|This is|[A-Z][a-z]+\s)|\s*$))/.exec(source);
+  return m ? m[1]!.replace(/^the\s+/i, "").trim() : null;
+}
+
+export function banterScript(turns: Turn[], hostName = HOST_NAME, cohostName = COHOST_NAME) {
+  return turns
+    .map((t) => `${shortName(t.speaker === "host" ? hostName : cohostName)}: ${t.text}`)
+    .join(" ");
+}
+
+export function banterMentionsHost(turns: Turn[], hostName = HOST_NAME) {
+  const short = shortName(hostName).toLowerCase();
+  return turns.some((t) => t.text.toLowerCase().includes(short));
+}
+
+// ---------- writing step ----------
+
+type CacheEntry = { at: number; turns: Turn[] };
+const cache = new Map<string, CacheEntry>();
+let callDay = "";
+let callsToday = 0;
+
+function cacheKey(input: BanterInput) {
+  return createHash("sha256").update(banterUserPrompt(input)).digest("hex").slice(0, 24);
+}
+
+export function banterCallsToday() {
+  return { day: callDay, calls: callsToday };
+}
+
+export type BanterResult =
+  | { ok: true; turns: Turn[]; via: "llm" | "cache" }
+  | { ok: false; reason: string };
+
+export async function writeBanter(input: BanterInput): Promise<BanterResult> {
+  const config = loadConfig();
+  if (!config.banterEnabled) return { ok: false, reason: "disabled" };
+  const full: BanterInput = { hostName: config.hostName, cohostName: config.cohostName, ...input };
+  const key = cacheKey(full);
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ok: true, turns: hit.turns, via: "cache" };
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== callDay) {
+    callDay = day;
+    callsToday = 0;
+  }
+  if (callsToday >= BANTER_DAILY_CALL_CAP) return { ok: false, reason: "daily cap" };
+  callsToday += 1;
+  try {
+    const response = await fetch(`${config.llmBaseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.llmApiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: config.llmModel,
+        temperature: 0.8,
+        max_tokens: BANTER_MAX_TOKENS,
+        messages: [
+          { role: "system", content: banterSystemPrompt(full.hostName, full.cohostName) },
+          { role: "user", content: banterUserPrompt(full) },
+        ],
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) {
+      console.error("[radio] banter llm", response.status);
+      return { ok: false, reason: `http ${response.status}` };
+    }
+    const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+    const raw = payload.choices?.[0]?.message?.content ?? "";
+    const turns = parseBanter(raw, full.hostName, full.cohostName);
+    if (!turns) return { ok: false, reason: "unparsed" };
+    const problems = banterProblems(turns, full);
+    if (problems.length) {
+      console.log(`[radio] banter rejected: ${problems.join(", ")}`);
+      return { ok: false, reason: problems.join(", ") };
+    }
+    cache.set(key, { at: Date.now(), turns });
+    if (cache.size > CACHE_MAX) {
+      const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) cache.delete(oldest[0]);
+    }
+    return { ok: true, turns, via: "llm" };
+  } catch (error) {
+    console.error("[radio] banter failed", error);
+    return { ok: false, reason: "error" };
+  }
+}

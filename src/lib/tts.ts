@@ -166,8 +166,13 @@ async function cached(
   return null;
 }
 
-function primaryVoice(): CloudVoice {
+export type VoiceRole = "host" | "cohost";
+
+function primaryVoice(role: VoiceRole = "host"): CloudVoice {
   const config = loadConfig();
+  if (role === "cohost") {
+    return { model: config.ttsModel, voice: config.cohostVoice, instructions: config.cohostInstructions };
+  }
   return { model: config.ttsModel, voice: config.ttsVoice, instructions: config.ttsInstructions };
 }
 
@@ -176,12 +181,12 @@ function fallbackVoice(): CloudVoice {
   return { model: "tts-1", voice: "onyx", instructions: "", speed: 1.08 };
 }
 
-export async function synthesize(text: string): Promise<SynthResult | null> {
+export async function synthesize(text: string, role: VoiceRole = "host"): Promise<SynthResult | null> {
   const config = loadConfig();
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 1800);
   if (!clean) return null;
   if (config.ttsApiKey) {
-    const tries = [primaryVoice()];
+    const tries = [primaryVoice(role)];
     if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
     for (const voice of tries) {
       const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
@@ -235,4 +240,134 @@ export function mediaPath(name: string) {
   const full = path.resolve(root, name);
   if (!full.startsWith(root + path.sep)) return null;
   return full;
+}
+
+// ---------- two-voice breaks ----------
+
+// Loudness every dialogue turn is matched to, so Luke and his co-host sit at the same level.
+export const DIALOGUE_TARGET_LUFS = -16;
+// Silence between turns, on top of whatever natural lead the next clip has. Short, so it
+// plays like a quick reaction rather than two separate recordings.
+export const DIALOGUE_GAP_MS = 170;
+// Trailing silence kept at the end of each turn before the gap.
+const TAIL_KEEP_S = 0.06;
+
+export type DialogueTurn = { role: VoiceRole; text: string };
+
+async function cloudClip(text: string, role: VoiceRole): Promise<string | null> {
+  const voice = primaryVoice(role);
+  const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
+  if (!clean) return null;
+  // Raw clips, without the station lead-in pad; the joined file gets one pad at the very start.
+  const hash = cacheKey("cloud-raw", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
+  const file = path.join(audioDir(), `turn-${hash}.mp3`);
+  if (await exists(file)) return file;
+  await mkdir(audioDir(), { recursive: true });
+  const config = loadConfig();
+  const payload: Record<string, unknown> = { model: voice.model, voice: voice.voice, input: clean, response_format: "mp3" };
+  if (voice.instructions && !voice.model.startsWith("tts-1")) payload.instructions = voice.instructions;
+  const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.ttsApiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!response.ok) throw new Error(`tts ${response.status} ${voice.model} ${voice.voice}`);
+  await writeFile(file, Buffer.from(await response.arrayBuffer()));
+  return file;
+}
+
+// Integrated loudness of a clip in LUFS, or null when ffmpeg cannot measure it.
+export async function measureLufs(file: string): Promise<number | null> {
+  try {
+    const { stderr } = await exec(
+      ffmpegBin(),
+      ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
+      { timeout: 25_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
+    const m = /I:\s+(-?[\d.]+) LUFS/.exec(summary);
+    const value = m ? Number(m[1]) : NaN;
+    return Number.isFinite(value) && value > -70 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// Join already-rendered turn clips into one broadcast clip: each turn is gain-matched to the
+// same loudness, only its trailing silence is trimmed (the start of a line is never touched),
+// turns are separated by a short gap, and the whole clip gets the usual lead-in pad.
+export async function joinTurns(files: string[], target: string, gapMs = DIALOGUE_GAP_MS) {
+  const gains: number[] = [];
+  for (const file of files) {
+    const lufs = await measureLufs(file);
+    const gain = lufs === null ? 0 : Math.max(-12, Math.min(12, DIALOGUE_TARGET_LUFS - lufs));
+    gains.push(Math.round(gain * 10) / 10);
+  }
+  const inputs: string[] = [];
+  for (const file of files) inputs.push("-i", file);
+  const chains: string[] = [];
+  const labels: string[] = [];
+  files.forEach((_, i) => {
+    const lead = i === 0 ? TTS_LEAD_IN_MS : gapMs;
+    chains.push(
+      `[${i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+        `volume=${gains[i]}dB,` +
+        // Trim trailing silence only: reverse, drop leading quiet, reverse back.
+        `areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=${TAIL_KEEP_S},areverse,` +
+        `adelay=${lead}:all=true[t${i}]`,
+    );
+    labels.push(`[t${i}]`);
+  });
+  chains.push(`${labels.join("")}concat=n=${files.length}:v=0:a=1,alimiter=limit=0.95:level=false[out]`);
+  const tmp = `${target}.join.mp3`;
+  await exec(
+    ffmpegBin(),
+    [
+      "-y", "-hide_banner", "-loglevel", "error",
+      ...inputs,
+      "-filter_complex", chains.join(";"),
+      "-map", "[out]",
+      "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+      tmp,
+    ],
+    { timeout: 60_000 },
+  );
+  await rename(tmp, target);
+  return { gains };
+}
+
+function dialogueKey(turns: DialogueTurn[]) {
+  const h = createHash("sha256");
+  h.update(`dialogue\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
+  for (const t of turns) {
+    const v = primaryVoice(t.role);
+    h.update(`${v.model}\n${v.voice}\n${v.instructions}\n${t.text}\n`);
+  }
+  return h.digest("hex").slice(0, 24);
+}
+
+// A two-voice break as one clip. Returns null (and the caller airs the single-host line)
+// when cloud voices are not configured or any turn fails.
+export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthResult | null> {
+  const config = loadConfig();
+  if (!config.ttsApiKey || !turns.length) return null;
+  const hash = dialogueKey(turns);
+  const hit = await cached(hash, "cloud").catch(() => null);
+  if (hit) return hit;
+  try {
+    const files: string[] = [];
+    for (const t of turns) {
+      const file = await cloudClip(t.text, t.role);
+      if (!file) return null;
+      files.push(file);
+    }
+    const target = path.join(audioDir(), `${hash}.mp3`);
+    await joinTurns(files, target);
+    for (const file of files) await unlinkQuiet(file);
+    return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
+  } catch (error) {
+    console.error("[radio] dialogue tts failed", error);
+    return null;
+  }
 }
