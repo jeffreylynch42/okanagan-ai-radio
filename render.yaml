@@ -44,7 +44,7 @@ services:
       - key: TTS_MODEL
         value: gpt-4o-mini-tts
       - key: TTS_VOICE
-        value: ash
+        value: verse
       - key: ADMIN_PASSCODE
         sync: false
       - key: STATION_PASSCODE

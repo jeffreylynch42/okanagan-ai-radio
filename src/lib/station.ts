@@ -35,9 +35,11 @@ const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "s
 const VERSION = 7;
 // Clip-mode players poll while audible. Stream listeners drop as soon as the socket closes.
 const LISTENER_TTL_MS = 60_000;
-// A host break nobody heard is not generated. This is the length the schedule
-// books for it so the clock keeps running while the station is unattended.
+// A host break that already went by unheard (after a restart) is not generated. This is the
+// length the schedule books for it so the clock keeps running.
 const SKIPPED_TALK_MS = 40_000;
+// While nobody listens no speech is generated; a station ID plays after this many songs.
+const IDLE_ID_EVERY = 5;
 const MAX_CATCHUP_MS = 7 * 24 * 3600_000;
 const MAX_CATCHUP_STEPS = 8000;
 
@@ -122,6 +124,7 @@ class Station {
   private timer: NodeJS.Timeout | null = null;
   private lastEngine: PublicState["voice"] | null = null;
   private streamListeners = new Map<string, number>();
+  private idleCount = 0;
 
 
   start() {
@@ -130,10 +133,11 @@ class Station {
     void availableVoice().then((voice) => {
       if (!this.lastEngine) this.lastEngine = voice;
     });
+    // The schedule is kept filled around the clock, with or without listeners.
     this.timer = setInterval(() => {
-      if (!this.hasAudience()) return;
       void this.enqueue(() => this.fill());
     }, 1000);
+    void this.enqueue(() => this.fill());
   }
 
   stop() {
@@ -286,7 +290,6 @@ class Station {
     if (countable) this.touch(visitorId, live);
     const needsCurrent = countable && live && !this.current(Date.now());
     if (needsCurrent) await this.enqueue(() => this.fill());
-    else if (this.hasAudience()) void this.enqueue(() => this.fill());
     return this.view();
   }
 
@@ -343,7 +346,6 @@ class Station {
   private async fill() {
     const now = Date.now();
     this.prune(now);
-    if (!this.hasAudience()) return;
     const current = this.current(now);
     if (!current) {
       if (this.scheduledUntil() <= now + 250) await this.catchUp(now);
@@ -354,11 +356,9 @@ class Station {
     if (!hasFollow && end - now < 22_000) await this.appendNext(now);
   }
 
-  // The schedule is one continuous timeline. While nobody listens it is not
-  // generated: when someone tunes in, every slot that already went by is booked
-  // in order (songs by their real length, host breaks as quiet placeholders) and
-  // the first slot still airing is built for real. That keeps the same song and
-  // offset for everyone without paying for speech nobody heard.
+  // The schedule is one continuous timeline that runs from server start. It only has a gap
+  // after a restart or a long outage: every slot that already went by is then booked in order
+  // (songs by their real length) and the slot still airing is joined mid-way.
   private async catchUp(now: number) {
     const last = this.scheduledUntil();
     if (last && now - last > MAX_CATCHUP_MS) this.segments = [];
@@ -376,8 +376,30 @@ class Station {
     }
   }
 
+  // Nobody is listening: keep the clock and the music going, but do not pay for speech that
+  // nobody would hear. Songs and station IDs air back to back; the host breaks resume with the
+  // next slot of the normal rotation as soon as someone is listening. The rotation does not
+  // advance while idle, so a listener who joins gets the host at the next break.
+  private async appendIdle(base: number) {
+    this.idleCount += 1;
+    if (this.idleCount % IDLE_ID_EVERY === 0) {
+      const jingle = await this.takeJingle();
+      if (jingle) {
+        const segment = this.songSegment(jingle, base);
+        segment.topic = "id";
+        this.segments.push(segment);
+        return;
+      }
+    }
+    this.segments.push(this.rememberSong(await this.takeTrack(), base));
+  }
+
   private async appendNextInner(now: number) {
     const base = this.scheduledUntil() || now;
+    if (!this.hasAudience() && !this.requests.some((item) => item.status === "queued")) {
+      await this.appendIdle(base);
+      return;
+    }
     const behind = now - base;
     const catching = behind > 60_000;
     const underrun = this.segments.length > 0 && base <= now + 800 && behind < 5_000;

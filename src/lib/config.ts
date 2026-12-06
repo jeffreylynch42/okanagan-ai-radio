@@ -67,20 +67,25 @@ export function loadConfig(): AppConfig {
   };
 }
 
-// Plain-spoken small-market country radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
-// Default voice is "ash": clear and warm. Override with TTS_VOICE if a different read is preferred.
+// Upbeat small-town country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+// The first tonight-calm prompt made Luke sound flat and sad, so this one asks for energy and a smile.
 export function ttsInstructionsFor(hostName: string) {
-  return `You are ${hostName}, a seasoned country-radio host on Okanagan Radio in Kelowna, reading a short live break. Relaxed, conversational and plain-spoken, like a veteran who has done this for twenty years. Medium pace with natural pauses at commas and full stops. Warm, never hyped. Do not smile through the words, do not sell, do not over-emphasize song titles or the station name. Say news and road reports straight, with a calm, steady tone. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
+  return `You are ${hostName}, the friendly, outgoing host of a small-town country radio station, Okanagan Radio in Kelowna, reading a short live break. Upbeat, warm and energetic, with a real smile in your voice, like the local DJ everybody likes who loves the valley and the music. Lively pace, a touch quicker than a normal chat, with natural emphasis on the important words and a bright lift at the start of each line. Sound like you are talking to a friend, never reading. Not cheesy, not shouty, no ad-announcer hype. Even for news, road reports and numbers, stay clear and straight but warm and engaged, never flat or gloomy. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
 }
 
 export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);
 
+// Brighter, more expressive male voice on the same model at the same price.
+const BRIGHT_VOICE = "verse";
+
 function ttsChoice() {
   const model = process.env.TTS_MODEL?.trim() || "gpt-4o-mini-tts";
+  // "ash" was the sedate first default and reads low and flat; treat it like an unset voice.
   const voice = process.env.TTS_VOICE?.trim() || "ash";
+  if (model === "gpt-4o-mini-tts" && voice === "ash") return { ttsModel: model, ttsVoice: BRIGHT_VOICE };
   // The first Render blueprint pinned tts-1 / alloy. Treat that pair as unmigrated.
   if (model === "tts-1" && (voice === "alloy" || !process.env.TTS_VOICE)) {
-    return { ttsModel: "gpt-4o-mini-tts", ttsVoice: "ash" };
+    return { ttsModel: "gpt-4o-mini-tts", ttsVoice: BRIGHT_VOICE };
   }
   return { ttsModel: model, ttsVoice: voice };
 }

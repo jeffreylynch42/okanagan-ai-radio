@@ -80,6 +80,7 @@ export function hostCreditPhrases(hostName: string) {
     `${hostName} here on ${ON_AIR_NAME}.`,
     `${stationLockIn().replace(/\.$/, "")}, I'm ${hostName}.`,
     `This is ${hostName} on ${ON_AIR_NAME}.`,
+    `Hey, it's ${hostName} on ${ON_AIR_NAME}.`,
   ];
 }
 
@@ -95,6 +96,8 @@ export function namedSongIntro(hostName: string, title: string, phraseIndex = 0)
     `This is ${hostName}. Here's ${title}.`,
     `${hostName}, ${ON_AIR_NAME}. Next up, ${title}.`,
     `${hostName} on ${ON_AIR_NAME}. This one's ${title}.`,
+    `Hey, it's ${hostName}. Here comes ${title}.`,
+    `${hostName} here. Keep it rolling with ${title}.`,
   ];
   return phrases[phraseIndex % phrases.length]!;
 }
@@ -108,6 +111,9 @@ export function plainSongIntro(title: string, phraseIndex = 0) {
     `This one's ${title}.`,
     `${ON_AIR_NAME}. ${title}.`,
     `${title}, on ${ON_AIR_NAME}.`,
+    `Here comes ${title}.`,
+    `Keep it rolling with ${title}.`,
+    `Good one coming up. ${title}.`,
   ];
   return phrases[phraseIndex % phrases.length]!;
 }

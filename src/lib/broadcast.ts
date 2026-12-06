@@ -20,7 +20,6 @@ const UNDERRUN_MS = 1_500;
 const PRIME_MS = 145;
 const PCM_BYTES_PER_MS = (SAMPLE_RATE * CHANNELS * 2) / 1000;
 const MP3_BYTES_PER_MS = MP3_BYTES_PER_SEC / 1000;
-const GRACE_MS = 20_000;
 // A client this far behind (about 60s of audio) is not reading at all; the burst alone is ~250KB.
 const SLOW_CLIENT_BYTES = 1_000_000;
 
@@ -79,7 +78,6 @@ class Broadcast {
   private origin = 0;
   private sentBytes = 0;
   private sendTimer: NodeJS.Timeout | null = null;
-  private stopTimer: NodeJS.Timeout | null = null;
   private stdinQueue: Promise<void> = Promise.resolve();
 
   // Station-clock time of the first byte each listener was sent, keyed by the stream id the page chose.
@@ -91,10 +89,6 @@ class Broadcast {
   }
 
   subscribe(id: string, visitorId: string, countable = false, sid = ""): ReadableStream<Uint8Array> {
-    if (this.stopTimer) {
-      clearTimeout(this.stopTimer);
-      this.stopTimer = null;
-    }
     const unlisten = getStation().addStreamListener(visitorId, countable);
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
@@ -138,15 +132,13 @@ class Broadcast {
     } catch {
       /* already */
     }
-    this.maybeStop();
   }
 
-  private maybeStop() {
-    if (this.clients.size > 0) return;
-    this.stopTimer = setTimeout(() => {
-      this.stopTimer = null;
-      if (this.clients.size === 0) this.stop();
-    }, GRACE_MS);
+  // The station never goes off the air: the clock, the encoder and the pacer start with the
+  // server (see instrumentation.ts) and keep running whether or not anyone is connected, so a
+  // listener joins whatever is already playing. Safe to call repeatedly.
+  start() {
+    this.ensureRunning();
   }
 
   private ensureRunning() {
@@ -270,11 +262,9 @@ class Broadcast {
       if (this.running && this.encoder === encoder) {
         console.error(`[radio] encoder exited ${code ?? signal}`);
         this.encoder = null;
-        if (this.clients.size) {
-          this.killDecoder();
-          this.resetClock();
-          this.startEncoder();
-        }
+        this.killDecoder();
+        this.resetClock();
+        this.startEncoder();
       }
     });
     this.encoder = encoder;
@@ -316,14 +306,9 @@ class Broadcast {
 
   private async produce() {
     try {
-      while (this.running && (this.clients.size > 0 || this.pendingBytes > 0 || this.stopTimer)) {
-        if (this.clients.size === 0 && !this.stopTimer) break;
+      while (this.running) {
         await this.waitForHeadroom();
         if (!this.running) break;
-        if (this.clients.size === 0 && this.pendingBytes === 0) {
-          await delay(100);
-          continue;
-        }
         const station = getStation();
         await station.ensureLive();
         const wall = Date.now();
@@ -340,13 +325,17 @@ class Broadcast {
     } catch (error) {
       console.error("[radio] broadcast failed", error);
     } finally {
-      if (this.running && this.clients.size > 0) {
+      if (this.running) {
+        // Never stay off the air: rebuild the pipeline and carry on from the live position.
         console.error("[radio] restarting broadcast");
         this.killDecoder();
-        this.resetClock();
-        this.startEncoder();
-        void this.produce();
-        return;
+        await delay(500);
+        if (this.running) {
+          this.resetClock();
+          this.startEncoder();
+          void this.produce();
+          return;
+        }
       }
       this.stop();
     }
