@@ -26,6 +26,18 @@ export type WeatherBrief = {
   alerts?: { title: string; summary: string; url: string }[];
 };
 
+export type StatFact = {
+  id: string;
+  kind: "core" | "surprise";
+  title: string;
+  body: string;
+  period: string;
+  source: string;
+  sourceUrl: string;
+  releasedAt: number;
+  stories: Story[];
+};
+
 export type ResearchNote = {
   source: string;
   text: string;
@@ -43,6 +55,7 @@ export type ContentBrief = {
   events: Story[];
   sports: Story[];
   wider: Story[];
+  stats?: StatFact[];
   newsStale: boolean;
   errors: string[];
 };

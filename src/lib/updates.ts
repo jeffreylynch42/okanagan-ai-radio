@@ -9,11 +9,12 @@ import {
   sameTopic,
   storyScore,
 } from "@/lib/desk";
+import { STAT_AIR_TTL_MS, rankStatFacts, statAiredId, statFingerprint } from "@/lib/stats";
 import { spokenClock } from "@/lib/time";
-import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
+import type { ContentBrief, StatFact, Story, WeatherBrief } from "@/lib/types";
 import { hasFluff, hostCreditPhrases, ON_AIR_NAME, spoken } from "@/lib/script";
 
-export const UPDATE_CATEGORIES = ["local", "weather", "roads", "wider", "events"] as const;
+export const UPDATE_CATEGORIES = ["local", "weather", "roads", "wider", "stats", "events"] as const;
 export type UpdateCategory = (typeof UPDATE_CATEGORIES)[number] | "backsell";
 
 export type Forecast = WeatherBrief & { place: string };
@@ -89,6 +90,14 @@ function storyMark(story: Story): AiredMark {
     summary: story.summary,
     source: story.source,
   };
+}
+
+function freshStat(fact: StatFact, aired: AiredItem[], now: number) {
+  const id = statAiredId(fact);
+  const previous = aired.find((item) => item.id === id || item.id.startsWith(`stat:${fact.id}:`));
+  if (!previous) return true;
+  if (now - previous.airedAt >= STAT_AIR_TTL_MS) return true;
+  return previous.fingerprint !== statFingerprint(fact);
 }
 
 function freshStory(story: Story, aired: AiredItem[], now: number) {
@@ -208,6 +217,19 @@ function* candidatesFor(
         body: item.text,
         stories: alertStory,
         aired: [...alertStory.map(storyMark), { id, fingerprint }],
+      };
+    }
+    return;
+  }
+  if (category === "stats") {
+    for (const item of rankStatFacts(brief.stats ?? [], now)) {
+      if (!freshStat(item, aired, now)) continue;
+      if (hasFluff(item.body) || breakProblems(item.body).length) continue;
+      yield {
+        title: item.title,
+        body: item.body,
+        stories: item.stories,
+        aired: [{ id: statAiredId(item), fingerprint: statFingerprint(item), title: item.title, summary: item.body, source: item.source }],
       };
     }
     return;

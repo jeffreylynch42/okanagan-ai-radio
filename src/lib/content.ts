@@ -2,7 +2,8 @@ import type { AppConfig } from "@/lib/config";
 import { loadConfig } from "@/lib/config";
 import { isImpactStory } from "@/lib/impact";
 import { parseFeedXml, type FeedItem } from "@/lib/rss";
-import type { ContentBrief, Forecast, Story, WeatherBrief } from "@/lib/types";
+import { fetchOfficialStats } from "@/lib/stats";
+import type { ContentBrief, Forecast, StatFact, Story, WeatherBrief } from "@/lib/types";
 import { describeWeatherCode } from "@/lib/weather-codes";
 
 const LOCAL_RE =
@@ -473,6 +474,7 @@ export function emptyBrief(error?: string): ContentBrief {
     events: [],
     sports: [],
     wider: [],
+    stats: [],
     newsStale: false,
     errors: error ? [error] : [],
   };
@@ -605,6 +607,15 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
   const selected = selectNews(stories);
   if (!selected.news.length && !selected.events.length && !weather) errors.push("No local copy loaded.");
 
+  let stats: StatFact[] = [];
+  try {
+    const official = await fetchOfficialStats();
+    stats = official.facts;
+    errors.push(...official.errors);
+  } catch {
+    errors.push("Official labour and housing stats did not load.");
+  }
+
   return {
     fetchedAt: Date.now(),
     weather,
@@ -614,6 +625,7 @@ export async function fetchBrief(config = loadConfig()): Promise<ContentBrief> {
     events: selected.events,
     sports: selected.sports,
     wider: selected.wider,
+    stats,
     newsStale: selected.newsStale,
     errors,
   };
