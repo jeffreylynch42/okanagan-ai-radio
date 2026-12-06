@@ -12,6 +12,7 @@ import { maybeRewrite } from "@/lib/llm";
 import { reviewSubmission } from "@/lib/review";
 import { researchTopic } from "@/lib/research";
 import { emptyBag, songFamily, takeFromBag, type TrackBag } from "@/lib/rotation";
+import { resolveVariety, type TrackVariety } from "@/lib/variety";
 import {
   cleanDescription,
   mentionsHost,
@@ -77,6 +78,7 @@ type Persisted = {
   rotationIndex: number;
   bag: TrackBag;
   recentSongFamilies: string[];
+  recentVarieties?: TrackVariety[];
   lastBanterTheme: BanterTheme | null;
   jingleIndex: number;
   fallbackIndex: number;
@@ -103,6 +105,7 @@ class Station {
   private persistTimer: NodeJS.Timeout | null = null;
   private persistChain: Promise<void> = Promise.resolve();
   private recentSongFamilies: string[] = [];
+  private recentVarieties: TrackVariety[] = [];
   private lastBanterTheme: BanterTheme | null = null;
   private lastHostMentioned = false;
   private hostPhraseIndex = 0;
@@ -218,6 +221,7 @@ class Station {
       this.rotationIndex = saved.rotationIndex ?? 0;
       this.bag = saved.bag ?? emptyBag();
       this.recentSongFamilies = saved.recentSongFamilies ?? [];
+      this.recentVarieties = saved.recentVarieties ?? [];
       this.lastBanterTheme = saved.lastBanterTheme ?? null;
       this.jingleIndex = saved.jingleIndex ?? 0;
       this.fallbackIndex = saved.fallbackIndex ?? 0;
@@ -239,6 +243,7 @@ class Station {
         rotationIndex: this.rotationIndex,
         bag: this.bag,
         recentSongFamilies: this.recentSongFamilies,
+        recentVarieties: this.recentVarieties,
         lastBanterTheme: this.lastBanterTheme,
         jingleIndex: this.jingleIndex,
         fallbackIndex: this.fallbackIndex,
@@ -522,15 +527,17 @@ class Station {
   private async takeTrack(): Promise<Choice> {
     const tracks = (await listTracks()).filter((track) => track.role !== "id");
     const byId = new Map(tracks.map((track) => [track.id, track]));
-    let pool = tracks;
+    let pool = tracks.map((track) => ({ ...track, variety: resolveVariety(track) }));
     for (let attempt = 0; attempt < tracks.length && pool.length; attempt += 1) {
-      const picked = takeFromBag(pool, this.bag, this.recentSongFamilies);
+      const picked = takeFromBag(pool, this.bag, this.recentSongFamilies, this.recentVarieties);
       if (!picked) break;
       this.bag = picked.bag;
       const track = byId.get(picked.id)!;
       if (await trackExists(track)) {
         this.recentSongFamilies.push(songFamily(track.title));
         this.recentSongFamilies = this.recentSongFamilies.slice(-20);
+        this.recentVarieties.push(resolveVariety(track));
+        this.recentVarieties = this.recentVarieties.slice(-20);
         return this.libraryChoice(track);
       }
       pool = pool.filter((item) => item.id !== track.id);

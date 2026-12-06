@@ -4,6 +4,7 @@ import path from "path";
 import { parseBuffer } from "music-metadata";
 import { loadConfig } from "@/lib/config";
 import {
+  cleanVariety,
   looksLikeMp3,
   MAX_TRACK_BYTES,
   MAX_TRACKS,
@@ -11,10 +12,27 @@ import {
   safeTrackFilename,
   validateTrackFields,
   type LibraryTrack,
+  type TrackVariety,
 } from "@/lib/library-model";
 import { classifyLanguage } from "@/lib/review";
+import { resolveVariety } from "@/lib/variety";
 
 export type { LibraryTrack };
+
+export function toAdminTrack(track: LibraryTrack) {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    credit: track.credit,
+    description: track.description,
+    durationMs: track.durationMs,
+    bytes: track.bytes,
+    createdAt: track.createdAt,
+    role: track.role === "id" ? "id" : "song",
+    variety: resolveVariety(track),
+  };
+}
 
 let chain: Promise<unknown> = Promise.resolve();
 
@@ -85,6 +103,7 @@ export async function addTrack(input: {
   bytes: Buffer;
   role?: "song" | "id";
   sourceName?: string;
+  variety?: TrackVariety;
 }) {
   return lock(async () => {
     const fields = validateTrackFields(input);
@@ -135,6 +154,7 @@ export async function addTrack(input: {
     await mkdir(filesDir(), { recursive: true });
     const full = path.join(filesDir(), filename);
     await writeFile(full, input.bytes);
+    const variety = cleanVariety(input.variety);
     const track: LibraryTrack = {
       id,
       filename,
@@ -144,6 +164,7 @@ export async function addTrack(input: {
       createdAt: Date.now(),
       role: input.role === "id" ? "id" : "song",
       sourceName: input.sourceName,
+      ...(variety ? { variety } : {}),
     };
     if (track.role === "id") tracks.push(track);
     else {
@@ -176,6 +197,28 @@ export async function moveTrack(id: string, direction: "up" | "down") {
     const next = moveTrackOrder(tracks, id, direction);
     if (!next) return null;
     await writeManifest(next);
+    return next;
+  });
+}
+
+export async function updateTrack(
+  id: string,
+  patch: { variety?: TrackVariety | null },
+) {
+  return lock(async () => {
+    const tracks = await readManifest();
+    const index = tracks.findIndex((item) => item.id === id);
+    if (index < 0) return null;
+    const current = tracks[index]!;
+    const next: LibraryTrack = { ...current };
+    if (patch.variety === null) delete next.variety;
+    else if (patch.variety) {
+      const variety = cleanVariety(patch.variety);
+      if (variety) next.variety = variety;
+      else delete next.variety;
+    }
+    tracks[index] = next;
+    await writeManifest(tracks);
     return next;
   });
 }

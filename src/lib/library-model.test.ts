@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { looksLikeMp3, moveTrackOrder, validateTrackFields } from "./library-model";
+import { cleanVariety, looksLikeMp3, moveTrackOrder, tempoBandFromBpm, validateTrackFields } from "./library-model";
 
 describe("library model", () => {
   it("requires a title and keeps the host script short", () => {
@@ -44,5 +44,33 @@ describe("library model", () => {
     mp3[2] = 0x33;
     assert.equal(looksLikeMp3(mp3), true);
     assert.equal(looksLikeMp3(new TextEncoder().encode("not a song, just a note")), false);
+  });
+});
+
+describe("track variety", () => {
+  it("keeps only known vocal, tempo, and lead values", () => {
+    const cleaned = cleanVariety({
+      vocal: "female",
+      tempoBpm: "74.4",
+      tempoBand: "nope",
+      leadInstrument: "pedal-steel",
+      feel: "story",
+      key: "E major",
+    });
+    assert.deepEqual(cleaned, {
+      vocal: "female",
+      tempoBpm: 74,
+      tempoBand: "ballad",
+      leadInstrument: "pedal-steel",
+      feel: "story",
+      key: "E major",
+    });
+    assert.equal(cleanVariety({ vocal: "choir" }), undefined);
+  });
+
+  it("maps BPM into ballad, mid, and upbeat bands", () => {
+    assert.equal(tempoBandFromBpm(74), "ballad");
+    assert.equal(tempoBandFromBpm(112), "mid");
+    assert.equal(tempoBandFromBpm(120), "upbeat");
   });
 });
