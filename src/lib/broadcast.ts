@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "child_process";
 import { ffmpegBin } from "@/lib/ffmpeg";
 import { getStation, type LiveCue } from "@/lib/station";
+import type { SessionEvent } from "@/lib/listeners";
 
 const SAMPLE_RATE = 44_100;
 const CHANNELS = 2;
@@ -88,8 +89,8 @@ class Broadcast {
     return this.starts.get(id) ?? null;
   }
 
-  subscribe(id: string, visitorId: string, countable = false, sid = ""): ReadableStream<Uint8Array> {
-    const unlisten = getStation().addStreamListener(visitorId, countable);
+  subscribe(id: string, visitorId: string, countable = false, sid = "", meta?: Omit<SessionEvent, "deviceId" | "at">): ReadableStream<Uint8Array> {
+    const unlisten = getStation().addStreamListener(visitorId, countable, meta);
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.clients.set(id, { controller, unlisten });

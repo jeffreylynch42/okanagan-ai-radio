@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { connection, NextRequest, NextResponse } from "next/server";
-import { VISITOR_COOKIE, cookieOptions } from "@/lib/auth";
+import { ADMIN_COOKIE, VISITOR_COOKIE, adminAllowed, cookieOptions } from "@/lib/auth";
 import { deviceFromRequest, isCountableListener } from "@/lib/audience";
 import { getBroadcast } from "@/lib/broadcast";
 
@@ -10,7 +10,14 @@ export async function GET(request: NextRequest) {
   const asked = request.nextUrl.searchParams.get("sid") ?? "";
   const sid = /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : "";
   const streamId = randomUUID();
-  const body = getBroadcast().subscribe(streamId, visitorId, isCountableListener(request), sid);
+  const countable = isCountableListener(request);
+  const isAdmin = adminAllowed(request.cookies.get(ADMIN_COOKIE)?.value);
+  const test = isAdmin && request.nextUrl.searchParams.get("listenerTest") === "1";
+  const body = getBroadcast().subscribe(streamId, visitorId, countable, sid, {
+    ua: request.headers.get("user-agent") ?? "",
+    jeff: isAdmin && !test,
+    test,
+  });
   const response = new NextResponse(body, {
     headers: {
       "Content-Type": "audio/mpeg",

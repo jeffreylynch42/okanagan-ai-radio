@@ -5,7 +5,19 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { getStation } = await import("@/lib/station");
   const { getBroadcast } = await import("@/lib/broadcast");
+  const { parkListenerSessionsSync, recoverListenerSessions } = await import("@/lib/listeners");
+  await recoverListenerSessions();
   getStation();
   getBroadcast().start();
+  const park = () => {
+    try {
+      parkListenerSessionsSync();
+    } catch (error) {
+      console.error("[radio] listener park failed", error);
+    }
+  };
+  process.once("SIGTERM", park);
+  process.once("SIGINT", park);
+  process.once("beforeExit", park);
   console.log("[radio] station on the air (continuous playout)");
 }

@@ -32,6 +32,7 @@ import { banterMentionsHost, banterScript, writeBanter, writeCallinReaction, typ
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
+import { startListening, stopListening, type SessionEvent } from "@/lib/listeners";
 
 const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "song"] as const;
 const VERSION = 7;
@@ -174,11 +175,15 @@ class Station {
     // Stream entries are removed when the socket closes. Do not TTL-prune an open stream.
   }
 
-  addStreamListener(id: string, countable = false) {
+  addStreamListener(id: string, countable = false, meta?: Omit<SessionEvent, "deviceId" | "at">) {
     if (countable) this.streamListeners.set(id, Date.now());
-    if (countable) void this.enqueue(() => this.fill());
+    if (countable) {
+      void startListening({ deviceId: id, at: Date.now(), ...meta });
+      void this.enqueue(() => this.fill());
+    }
     return () => {
       this.streamListeners.delete(id);
+      if (countable) void stopListening({ deviceId: id, at: Date.now(), jeff: meta?.jeff, test: meta?.test });
     };
   }
 
