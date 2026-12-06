@@ -44,6 +44,10 @@ const SKIPPED_TALK_MS = 40_000;
 const IDLE_ID_EVERY = 5;
 const MAX_CATCHUP_MS = 7 * 24 * 3600_000;
 const MAX_CATCHUP_STEPS = 8000;
+// How far past the wall clock the schedule is kept booked.
+const BOOK_AHEAD_MS = 50_000;
+// Booked audio past the wall clock that lets the broadcast read on without waiting for a fill.
+const LIVE_COVER_MS = 25_000;
 // Of every three news/stats/roads/weather breaks, two are a two-host exchange and one is a solo line.
 const DUO_PATTERN = [true, false, true] as const;
 
@@ -176,7 +180,14 @@ class Station {
   }
 
   async ensureLive() {
-    await this.enqueue(() => this.fill());
+    const pending = this.enqueue(() => this.fill());
+    // The broadcast only waits when the timeline does not yet reach past its read position, so
+    // a slow break being written in the background never holds up audio that is already booked.
+    if (this.scheduledUntil() - Date.now() > LIVE_COVER_MS) {
+      pending.catch((error: unknown) => console.error("[radio] fill failed", error));
+      return;
+    }
+    await pending;
   }
 
   // What belongs on the air at timeline moment `at`. The broadcast reads ahead of
@@ -358,9 +369,13 @@ class Station {
       if (this.scheduledUntil() <= now + 250) await this.catchUp(now);
       return;
     }
-    const end = current.startTime + current.durationMs;
-    const hasFollow = this.segments.some((segment) => segment.startTime >= end - 40);
-    if (!hasFollow && end - now < 22_000) await this.appendNext(now);
+    // Keep the timeline booked well past the broadcast's read position. The broadcast reads up
+    // to ~19 s ahead of the wall clock, and a break can take several seconds to write and voice.
+    // Booking only one segment ahead of "now" let a short break end before the next one existed,
+    // which aired as dead air and dropped the following song intro.
+    for (let step = 0; step < 4 && this.scheduledUntil() - Date.now() < BOOK_AHEAD_MS; step += 1) {
+      await this.appendNext(Date.now());
+    }
   }
 
   // The schedule is one continuous timeline that runs from server start. It only has a gap
