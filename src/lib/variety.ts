@@ -179,7 +179,7 @@ export const VARIETY_DEFAULTS: Record<string, TrackVariety> = {
   },
   "knox mountain sunrise": {
     vocal: "male",
-    tempoBpm: 74,
+    tempoBpm: 72,
     tempoBand: "ballad",
     leadInstrument: "acoustic-guitar",
     feel: "heartfelt",
