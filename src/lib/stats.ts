@@ -683,7 +683,7 @@ export function statFingerprint(fact: StatFact) {
   return `${fact.id} ${fact.period} ${fact.body}`.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-type CacheFile = { v: 1; fetchedAt: number; facts: StatFact[]; errors: string[] };
+type CacheFile = { v: 2; fetchedAt: number; facts: StatFact[]; errors: string[] };
 
 export function statsCachePath() {
   return path.join(path.dirname(libraryRoot()), "stats-cache.json");
@@ -693,7 +693,7 @@ export function loadStatsCache(file = statsCachePath(), now = Date.now()): Cache
   try {
     if (!existsSync(file)) return null;
     const saved = JSON.parse(readFileSync(file, "utf8")) as CacheFile;
-    if (saved.v !== 1 || !Array.isArray(saved.facts)) return null;
+    if (saved.v !== 2 || !Array.isArray(saved.facts)) return null;
     if (now - saved.fetchedAt > STATS_CACHE_TTL_MS) return null;
     return saved;
   } catch {
@@ -795,8 +795,8 @@ export async function fetchOfficialStats(options?: { cacheFile?: string; now?: n
     if (cached) return cached;
   }
   const { series, errors } = await fetchSeriesData();
-  const facts = composeStatFacts(series);
-  const payload: CacheFile = { v: 1, fetchedAt: now, facts, errors };
+  const facts = composeStatFacts(series, now);
+  const payload: CacheFile = { v: 2, fetchedAt: now, facts, errors };
   try {
     await saveStatsCache(payload, file);
   } catch (error) {
