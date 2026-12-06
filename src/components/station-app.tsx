@@ -698,9 +698,9 @@ export function StationApp() {
         }).format(new Date(liveNow));
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-6 px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] md:py-10">
+    <div className="mx-auto grid w-full max-w-5xl gap-6 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[max(1.5rem,env(safe-area-inset-bottom))] md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] md:pt-[calc(2.5rem+env(safe-area-inset-top,0px))] md:pb-[max(2.5rem,env(safe-area-inset-bottom))]">
       {gate === "open" && needTap && !joined ? (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[#07141c]/95 p-6 text-center backdrop-blur">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[#07141c]/95 pl-[calc(1.5rem+env(safe-area-inset-left,0px))] pr-[calc(1.5rem+env(safe-area-inset-right,0px))] pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-center backdrop-blur">
           <Image
             src="/logo.jpg"
             alt="Okanagan Radio"
@@ -735,7 +735,7 @@ export function StationApp() {
               {state?.stationName ?? "Okanagan AI Radio"}
             </h1>
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              Friends-only internet radio. Always on the air, and everyone hears the same thing at the same time.
+              Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.
             </p>
           </div>
           <div className="shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">

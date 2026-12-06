@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Okanagan AI Radio",
     short_name: "Okanagan Radio",
-    description: "A friends-only internet radio station from Kelowna. Local news, weather, and songs you upload.",
+    description: "Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.",
     start_url: "/",
     display: "standalone",
     background_color: "#07141c",

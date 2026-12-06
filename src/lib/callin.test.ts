@@ -142,4 +142,14 @@ describe("call-in storage", () => {
     assert.ok(!existsSync(file));
     assert.equal(await callin.deleteCallin(target.id), false);
   });
+
+  it("previews an mp3 upload when the source and output would otherwise share a path", async () => {
+    const callin = await import("./callin");
+    const mp3 = await tone("preview.mp3", ["-f", "lavfi", "-i", "sine=f=440:d=3", "-c:a", "libmp3lame"]);
+    const analysis = await callin.inspectUpload(mp3);
+    assert.match(analysis.transcript, /Great show|Kelowna bridge/);
+    const { readdir } = await import("fs/promises");
+    const names = await readdir(path.join(dir, "library", "callins"));
+    assert.ok(!names.some((name) => name.includes("preview")));
+  });
 });

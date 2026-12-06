@@ -183,7 +183,7 @@ export function AdminLibrary() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-lg flex-col gap-5 px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <div className="mx-auto flex w-full max-w-lg flex-col gap-5 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <header>
         <Link href="/" className="text-xs uppercase tracking-[0.18em] text-primary">
           Back to the station

@@ -154,7 +154,7 @@ export async function inspectUpload(bytes: Buffer) {
   const dir = callinDir();
   await mkdir(dir, { recursive: true });
   const id = randomUUID();
-  const raw = path.join(dir, `${id}.preview.${kind.ext}`);
+  const raw = path.join(dir, `${id}.preview-src.${kind.ext}`);
   const temp = path.join(dir, `${id}.preview.mp3`);
   try {
     await writeFile(raw, bytes);

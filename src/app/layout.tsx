@@ -14,7 +14,7 @@ const fraunces = Fraunces({
 
 export const metadata: Metadata = {
   title: "Okanagan AI Radio",
-  description: "A friends-only internet radio station from Kelowna. Local news, weather, and songs you upload.",
+  description: "Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.",
   appleWebApp: {
     title: "Okanagan Radio",
     capable: true,
