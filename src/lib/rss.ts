@@ -79,6 +79,9 @@ function itemsFrom(parsed: unknown): unknown[] {
   return collectItems(feed);
 }
 
+// Long enough to hold a lede and its detail sentence. A summary this long was cut, not finished.
+export const SUMMARY_CUT = 900;
+
 export function parseFeedXml(xml: string): FeedItem[] {
   const parsed = parser.parse(xml);
   const items: FeedItem[] = [];
@@ -97,7 +100,7 @@ export function parseFeedXml(xml: string): FeedItem[] {
       title,
       url,
       publishedAt: published(record.pubDate ?? record.published ?? record.updated ?? record["dc:date"]),
-      summary: summary.slice(0, 400),
+      summary: summary.slice(0, SUMMARY_CUT),
     });
   }
   return items;

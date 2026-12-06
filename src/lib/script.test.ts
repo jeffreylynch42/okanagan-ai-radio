@@ -68,7 +68,7 @@ const ctx = {
 
 describe("scripts", () => {
   it("says good evening in Kelowna", () => {
-    assert.match(writeIdScript(ctx), /You're locked in to Okanagan Radio/);
+    assert.match(writeIdScript(ctx), /Okanagan Radio/);
     assert.match(writeIdScript(ctx), /evening|night/);
     assert.doesNotMatch(writeIdScript(ctx), /friends-only internet station/);
   });
@@ -97,24 +97,21 @@ describe("scripts", () => {
     assert.doesNotMatch(script, /matters if you're|daily life here|here's what can actually/i);
   });
 
-  it("keeps December banter off summer lake filler", () => {
+  it("turns an unsourced banter slot into a short station ID, not filler", () => {
     const script = writeBanterScript({ ...ctx, banterTheme: "season" });
-    assert.match(script, /December|winter|Big White|Silver Star/i);
-    assert.doesNotMatch(script, /long evenings in the valley/i);
-    assert.doesNotMatch(script, /the lake is never far/i);
+    assert.match(script, /Okanagan Radio/);
+    assert.ok(script.split(/\s+/).length <= 20);
+    assert.doesNotMatch(script, /long evenings|the lake is never far|holiday plans|days are short/i);
   });
 
-  it("introduces an uploaded song from its metadata, without adding summer filler", () => {
-
+  it("introduces an uploaded song by title only, never reading the description or a credit", () => {
     const script = writeLibraryIntro({
       title: "Lake Light",
       description: "A slow one about Knox Mountain after dark. Original song made with Suno by Jeff Lynch.",
     });
     assert.match(script, /Lake Light/);
-    assert.match(script, /You're locked in to Okanagan Radio/);
-    assert.match(script, /Up next: Lake Light/);
-    assert.match(script, /Knox Mountain/);
-    assert.doesNotMatch(script, /Jeff Lynch|Suno|made with|original song/i);
+    assert.ok(script.split(/\s+/).length <= 8);
+    assert.doesNotMatch(script, /Knox Mountain|Jeff Lynch|Suno|made with|original song|laid-back|cozy/i);
     assert.doesNotMatch(script, /royalty-free/);
   });
 
@@ -200,7 +197,7 @@ describe("host credits", () => {
     assert.equal(shouldMentionHost(true), false);
 
     const unnamed = writeIdScript(ctx);
-    assert.match(unnamed, /You're locked in to Okanagan Radio/);
+    assert.match(unnamed, /Okanagan Radio/);
     assert.equal(mentionsHost(unnamed, HOST_NAME), false);
 
     const named = writeIdScript({ ...ctx, mentionHost: true, hostPhraseIndex: 0 });
@@ -223,19 +220,19 @@ describe("host credits", () => {
     const track = { title: "Hands on the Roof", description: "A working day on a Kelowna rooftop." };
     const unnamed = writeLibraryIntro(track);
     assert.equal(mentionsHost(unnamed, HOST_NAME), false);
-    assert.match(unnamed, /^You're locked in to Okanagan Radio\. Up next: Hands on the Roof/);
-    assert.doesNotMatch(unnamed, /^Hands on the Roof/);
+    assert.match(unnamed, /Hands on the Roof/);
 
-    const first = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 0 });
-    assert.equal(first, "Lakeshore Luke here on Okanagan Radio. Up next: Hands on the Roof. A working day on a Kelowna rooftop.");
-    const second = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 1 });
-    assert.equal(second, "You're locked in to Okanagan Radio, I'm Lakeshore Luke. Here's Hands on the Roof. A working day on a Kelowna rooftop.");
-    const third = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 2 });
-    assert.equal(third, "This is Lakeshore Luke. Coming up, Hands on the Roof. A working day on a Kelowna rooftop.");
-    for (const line of [first, second, third]) {
+    const lines = [0, 1, 2, 3].map((i) => writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: i }));
+    assert.equal(new Set(lines).size, 4);
+    for (const line of lines) {
+      assert.match(line, /Hands on the Roof/);
       assert.doesNotMatch(line, /^Hands on the Roof/);
+      assert.doesNotMatch(line, /rooftop/);
       assert.equal(mentionsHost(line, HOST_NAME), true);
+      assert.ok(line.split(/\s+/).length <= 14);
     }
+    const plain = [0, 1, 2, 3, 4, 5].map((i) => writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: false, hostPhraseIndex: i }));
+    assert.equal(new Set(plain).size, 6);
 
     let lastMentioned = false;
     const heard: boolean[] = [];

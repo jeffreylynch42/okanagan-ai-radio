@@ -1,5 +1,5 @@
 import type { ContentBrief, ResearchNote } from "@/lib/types";
-import { clockLabel, daypart, season, spokenClock, zonedParts } from "@/lib/time";
+import { clockLabel, spokenClock, zonedParts } from "@/lib/time";
 
 export type BanterTheme = "season" | "weather" | "sports" | "community" | "everyday" | "history";
 
@@ -91,16 +91,30 @@ export function stationOpen(ctx: HostCredit) {
 
 export function namedSongIntro(hostName: string, title: string, phraseIndex = 0) {
   const phrases = [
-    `${hostName} here on ${ON_AIR_NAME}. Up next: ${title}.`,
-    `${stationLockIn().replace(/\.$/, "")}, I'm ${hostName}. Here's ${title}.`,
-    `This is ${hostName}. Coming up, ${title}.`,
+    `${hostName} here on ${ON_AIR_NAME}. ${title}.`,
+    `This is ${hostName}. Here's ${title}.`,
+    `${hostName}, ${ON_AIR_NAME}. Next up, ${title}.`,
+    `${hostName} on ${ON_AIR_NAME}. This one's ${title}.`,
+  ];
+  return phrases[phraseIndex % phrases.length]!;
+}
+
+// Short, plain song intros. The song description is never read on air.
+export function plainSongIntro(title: string, phraseIndex = 0) {
+  const phrases = [
+    `${title}.`,
+    `Here's ${title}.`,
+    `Next up, ${title}.`,
+    `This one's ${title}.`,
+    `${ON_AIR_NAME}. ${title}.`,
+    `${title}, on ${ON_AIR_NAME}.`,
   ];
   return phrases[phraseIndex % phrases.length]!;
 }
 
 // Phrases that sound like generated filler. Templates avoid them; LLM rewrites that add them are dropped.
 export const FLUFF_RE =
-  /\b(folks|let'?s dive(?: in)?|in today'?s fast-paced world|it'?s important to note|stay tuned(?: for more)?|whether you'?re\b|as we all know|in this day and age|without further ado|let that sink|wrapping up|that'?s all for now|exciting news|we'?re thrilled|don'?t forget to|in conclusion|as an ai|at the end of the day|it goes without saying|needless to say|in a world where|deep dive|here'?s what you need to know|let'?s take a look|in today'?s episode|journey together|unlock your|so anyway|confirmed brief|i won'?t guess|i will not guess|i won'?t invent|i will not invent|i checked (?:my |the )?(?:local )?sources|the local sources i have|i don'?t have (?:a |any )?(?:confirmed )?(?:brief|info|information|weather reading|fresh temperature|community listing))\b/i;
+  /\b(folks|let'?s dive(?: in)?|in today'?s fast-paced world|it'?s important to note|stay tuned(?: for more)?|stay with us|whether you'?re\b|whether it'?s\b|as we all know|in this day and age|without further ado|let that sink|wrapping up|that'?s all for now|exciting news|we'?re thrilled|thrilled|don'?t forget to|in conclusion|as an ai|at the end of the day|it goes without saying|needless to say|in a world where|deep dive|here'?s what you need to know|let'?s take a look|in today'?s episode|journey together|unlock your|so anyway|vibes?|vibing|cozy|cosy|get ready|sit back|kick back|settle in|buckle up|perfect soundtrack|perfect way to|hidden gem|nestled|bustling|tapestry|magic of|sounds? of the season|festive spirit|holiday spirit|treat yourself|hope you'?re (?:having|enjoying)|enjoy the (?:music|ride|show)|your home for|all day long|(?:an? )?(?:amazing|awesome|incredible|wonderful|fantastic) (?:day|night|evening|morning|story|news)|what a (?:day|night|story)|can'?t wait|good news,? everyone|that'?s one that can|worth factoring|matters if you'?re|daily life here|local service change|that can affect|you won'?t believe|laid-back|laid back|feel-good|heartwarming|tune in|stay cozy|confirmed brief|i won'?t guess|i will not guess|i won'?t invent|i will not invent|i checked (?:my |the )?(?:local )?sources|the local sources i have|i don'?t have (?:a |any )?(?:confirmed )?(?:brief|info|information|weather reading|fresh temperature|community listing))\b/i;
 
 export function hasFluff(text: string) {
   return FLUFF_RE.test(text);
@@ -248,14 +262,11 @@ function relatedWeatherFact(ctx: ScriptContext, query: string): string | null {
   return `It's ${spokenConditions(weather.summary)} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}.`;
 }
 
-export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">, credit?: HostCredit) {
-  const title = spoken(track.title);
-  const hook = firstSentence(cleanDescription(track.description));
-  const hookPart = hook ? ` ${hook}` : "";
-  const lead = credit?.mentionHost
-    ? namedSongIntro(credit.hostName, title, credit.hostPhraseIndex ?? 0)
-    : `${stationLockIn()} Up next: ${title}.`;
-  return `${lead}${hookPart}`.replace(/\s+/g, " ").trim();
+export function writeLibraryIntro(track: Pick<SongIntro, "title"> & Partial<Pick<SongIntro, "description">>, credit?: HostCredit) {
+  const title = spoken(track.title).replace(/\s*\([^)]*\)/g, "").trim();
+  const index = credit?.hostPhraseIndex ?? 0;
+  const line = credit?.mentionHost ? namedSongIntro(credit.hostName, title, index) : plainSongIntro(title, index);
+  return line.replace(/\s+/g, " ").trim();
 }
 
 export function writeFallbackIntro(track: { title: string; artist: string }, credit?: HostCredit) {
@@ -266,11 +277,22 @@ export function writeFallbackIntro(track: { title: string; artist: string }, cre
 
 export function writeIdScript(ctx: ScriptContext) {
   const time = spokenClock(ctx.now, ctx.timeZone);
-  const weather = ctx.brief.weather;
-  const tease = weather
-    ? ` Right now in ${ctx.city} it's ${spokenConditions(weather.summary)} and ${tempPhrase(weather.tempC)}.`
-    : ` You're in ${ctx.city}.`;
-  return `${stationOpen(ctx)} ${time}.${tease}`;
+  const index = ctx.hostPhraseIndex ?? 0;
+  if (ctx.mentionHost) {
+    const named = [
+      `${ctx.hostName} here on ${ON_AIR_NAME}. ${time} in ${ctx.city}.`,
+      `${time} in ${ctx.city}. This is ${ctx.hostName} on ${ON_AIR_NAME}.`,
+      `${ON_AIR_NAME}. ${ctx.hostName} with you, ${time.replace(/^It's/, "it's")} in ${ctx.city}.`,
+    ];
+    return named[index % named.length]!;
+  }
+  const plain = [
+    `${ON_AIR_NAME}. ${time} in ${ctx.city}.`,
+    `${time} in ${ctx.city}. ${ON_AIR_NAME}.`,
+    `${stationLockIn()} ${time} in ${ctx.city}.`,
+    `This is ${ON_AIR_NAME}, Kelowna.`,
+  ];
+  return plain[index % plain.length]!;
 }
 
 export function writeWeatherScript(ctx: ScriptContext) {
@@ -334,55 +356,9 @@ export function nextBanterTheme(
   return pool[(zone.day + zone.hour) % pool.length]!;
 }
 
-function seasonalLine(ctx: ScriptContext, month: string) {
-  const kind = season(month);
-  if (kind === "winter") {
-    if (month === "December") {
-      return "It's December in Kelowna: the days are short, holiday plans are in the air, and ski season is on at Big White and Silver Star.";
-    }
-    return "It's winter in the valley. The days stay short, and Big White and Silver Star are in season.";
-  }
-  if (kind === "spring") return "Spring is working its way through the valley, and the light is coming back.";
-  if (kind === "summer") return "It's summer in the Okanagan, and people are making the most of the long evenings.";
-  return "The light on the hills changes fast this time of year, and the valley is sliding into fall.";
-}
-
+// Chatter without a source is not worth airing. A banter slot is a short station ID.
 export function writeBanterScript(ctx: ScriptContext) {
-  const zone = zonedParts(ctx.now, ctx.timeZone);
-  const theme = ctx.banterTheme ?? nextBanterTheme(ctx.now, ctx.timeZone, ctx.brief, ctx.lastBanterTheme);
-  const weather = ctx.brief.weather;
-  if (theme === "sports") {
-    const story = ctx.brief.sports[0];
-    if (story) {
-      return `${stationOpen(ctx)} ${sentence(story.title)} That's from ${spoken(story.source)}.`;
-    }
-  }
-  if (theme === "community") {
-    const event = ctx.brief.events[0];
-    if (event) {
-      return `${stationOpen(ctx)} ${sentence(event.title)} That's from ${spoken(event.source)}.`;
-    }
-  }
-  if (theme === "history") {
-    return `${stationOpen(ctx)} Kelowna sits on the east shore of the lake, West Kelowna across the water, on Syilx Okanagan land.`;
-  }
-  if (theme === "weather" && weather) {
-    return `${stationOpen(ctx)} Right now in ${ctx.city}, it's ${spokenConditions(weather.summary)}, about ${tempPhrase(weather.tempC)}. Sunset is ${clockLabel(weather.sunset)}.`;
-  }
-  if (theme === "everyday") {
-    const cold = weather && weather.tempC <= 2;
-    const snowy = weather && /snow|ice|freez/i.test(weather.summary);
-    const tip = snowy
-      ? "If you're heading out, give yourself a little extra time on the roads."
-      : cold
-        ? "It's a cold one, so dress for it if you're heading out."
-        : `It's ${daypart(zone.hour)} in ${ctx.city}.`;
-    return `${stationOpen(ctx)} ${tip}`;
-  }
-  const temp = weather
-    ? `It's ${spokenConditions(weather.summary)} and about ${tempPhrase(weather.tempC)} in ${ctx.city}.`
-    : `I'm in ${ctx.city}.`;
-  return `${stationOpen(ctx)} ${seasonalLine(ctx, zone.month)} ${temp}`;
+  return writeIdScript(ctx);
 }
 
 export function writeRequestScript(ctx: ScriptContext) {

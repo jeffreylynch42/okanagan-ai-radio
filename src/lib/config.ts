@@ -67,10 +67,10 @@ export function loadConfig(): AppConfig {
   };
 }
 
-// Classic country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
+// Plain-spoken small-market country radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
 // Default voice is "ash": clear and warm. Override with TTS_VOICE if a different read is preferred.
 export function ttsInstructionsFor(hostName: string) {
-  return `You are ${hostName}, an upbeat, warm, classic North American country-radio DJ on Okanagan Radio in Kelowna. Bright energy and a real smile in the voice. Confident, punchy delivery with natural pacing, like a live local morning-drive host. Lean into the station name and song titles. Canadian English. Not shouty, not cheesy, not theatrical, not robotic, not whispery. Hit the first word cleanly, at full volume, with no fade-in.`;
+  return `You are ${hostName}, a seasoned country-radio host on Okanagan Radio in Kelowna, reading a short live break. Relaxed, conversational and plain-spoken, like a veteran who has done this for twenty years. Medium pace with natural pauses at commas and full stops. Warm, never hyped. Do not smile through the words, do not sell, do not over-emphasize song titles or the station name. Say news and road reports straight, with a calm, steady tone. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
 }
 
 export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);

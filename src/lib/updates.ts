@@ -1,9 +1,19 @@
-import { isFresh, isFreshStory, storyFingerprint, storyId, type AiredItem, type AiredMark } from "@/lib/aired";
+import { AIRED_TTL_MS, isFresh, isFreshStory, storyFingerprint, storyId, type AiredItem, type AiredMark } from "@/lib/aired";
+import {
+  attribute,
+  breakProblems,
+  composeRoadReports,
+  composeStoryText,
+  isWorthAiring,
+  notableWeather,
+  sameTopic,
+  storyScore,
+} from "@/lib/desk";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, Story, WeatherBrief } from "@/lib/types";
-import { firstSentence, hasFluff, hostCreditPhrases, ON_AIR_NAME, spoken, spokenConditions, stationLockIn, tempPhrase } from "@/lib/script";
+import { hasFluff, hostCreditPhrases, ON_AIR_NAME, spoken } from "@/lib/script";
 
-export const UPDATE_CATEGORIES = ["roads", "weather", "local", "events", "wider"] as const;
+export const UPDATE_CATEGORIES = ["local", "weather", "roads", "wider", "events"] as const;
 export type UpdateCategory = (typeof UPDATE_CATEGORIES)[number] | "backsell";
 
 export type Forecast = WeatherBrief & { place: string };
@@ -12,6 +22,13 @@ export type UpdatePick = {
   category: UpdateCategory;
   title: string;
   script: string;
+  stories: Story[];
+  aired: AiredMark[];
+};
+
+type Candidate = {
+  title: string;
+  body: string;
   stories: Story[];
   aired: AiredMark[];
 };
@@ -32,49 +49,36 @@ export function weatherFingerprint(place: string, weather: WeatherBrief) {
   return `${place.toLowerCase()} ${weather.summary} ${bucket} ${alert}`.replace(/\s+/g, " ").trim();
 }
 
-function opener(phraseIndex: number, now: Date, timeZone: string, hostName: string, mentionHost?: boolean) {
-  const clock = spokenClock(now, timeZone);
-  const named = [
-    ...hostCreditPhrases(hostName),
-    `${hostName} here on ${ON_AIR_NAME}. ${clock} in Kelowna.`,
-  ];
-  const plain = [
-    `${ON_AIR_NAME}.`,
-    `${clock} in Kelowna. ${ON_AIR_NAME}.`,
-    `You're with ${ON_AIR_NAME}.`,
-    `A quick one from ${ON_AIR_NAME}.`,
-    `${clock}. ${ON_AIR_NAME}.`,
-    stationLockIn(),
-  ];
-  const options = mentionHost ? named : plain;
-  return options[phraseIndex % options.length]!;
-}
+type Frame = {
+  hostName: string;
+  mentionHost?: boolean;
+  clock: string;
+  lastSongTitle: string | null;
+  phraseIndex: number;
+};
 
-function factFromStory(story: Story) {
-  const title = firstSentence(spoken(story.title));
-  const detail = story.summary ? firstSentence(spoken(story.summary)) : "";
-  const same = detail && detail.toLowerCase().startsWith(title.toLowerCase().slice(0, 18));
-  const body = !detail || same ? title : `${title} ${detail}`;
-  if (/drivebc/i.test(story.source)) return /drivebc/i.test(body) ? body : `${body} That's from DriveBC.`;
-  if (/environment canada/i.test(story.source)) return body;
-  return `${body} That's from ${spoken(story.source)}.`;
-}
-
-function weatherLine(place: string, weather: WeatherBrief) {
-  const alert = weather.alerts?.[0];
-  if (alert) {
-    return `Environment Canada has an alert for ${place}: ${spoken(alert.title)}.`;
+// Four ways to wrap a story, so breaks do not all open the same way. The station name
+// and Luke's name are said in the open, the close, or after a back-announce.
+function frameBreak(body: string, frame: Frame) {
+  const where = `${frame.clock} in Kelowna.`;
+  const named = frame.mentionHost;
+  const credit = hostCreditPhrases(frame.hostName);
+  const creditAt = credit[frame.phraseIndex % credit.length]!;
+  const song = frame.lastSongTitle ? spoken(frame.lastSongTitle) : "";
+  let style = frame.phraseIndex % 4;
+  if (style === 2 && !song) style = 0;
+  switch (style) {
+    case 1:
+      return named ? `${body} ${where} This is ${frame.hostName} on ${ON_AIR_NAME}.` : `${body} ${where} ${ON_AIR_NAME}.`;
+    case 2:
+      return named
+        ? `That was ${song}. ${frame.hostName} here on ${ON_AIR_NAME}. ${body}`
+        : `That was ${song}, on ${ON_AIR_NAME}. ${body}`;
+    case 3:
+      return named ? `${body} ${frame.hostName}, ${ON_AIR_NAME}.` : `${body} ${ON_AIR_NAME}.`;
+    default:
+      return named ? `${creditAt} ${body}` : `${[ON_AIR_NAME + ".", where][(frame.phraseIndex >> 2) % 2]} ${body}`;
   }
-  const feel = Math.round(weather.feelsC) !== Math.round(weather.tempC)
-    ? `, feeling like ${tempPhrase(weather.feelsC)}`
-    : "";
-  return `In ${place} it's ${spokenConditions(weather.summary)}, ${tempPhrase(weather.tempC)}${feel}.`;
-}
-
-function usableStory(story: Story, aired: AiredItem[], now: number) {
-  if (!story.title.trim()) return false;
-  if (hasFluff(`${story.title} ${story.summary ?? ""}`)) return false;
-  return isFreshStory(aired, story, now);
 }
 
 function storyMark(story: Story): AiredMark {
@@ -85,6 +89,21 @@ function storyMark(story: Story): AiredMark {
     summary: story.summary,
     source: story.source,
   };
+}
+
+function freshStory(story: Story, aired: AiredItem[], now: number) {
+  if (!story.title.trim()) return false;
+  if (!isFreshStory(aired, story, now)) return false;
+  // The same story from another outlet, worded differently, is not new.
+  const text = `${story.title} ${story.summary ?? ""}`;
+  const road = /drivebc/i.test(story.source);
+  if (!road) {
+    for (const item of aired) {
+      if (!item.title || now - item.airedAt >= AIRED_TTL_MS) continue;
+      if (sameTopic(text, `${item.title} ${item.summary ?? ""}`)) return false;
+    }
+  }
+  return true;
 }
 
 export function pickUpdate(input: {
@@ -102,20 +121,29 @@ export function pickUpdate(input: {
   const start = nextCategory(input.lastCategory);
   const startIndex = UPDATE_CATEGORIES.indexOf(start as (typeof UPDATE_CATEGORIES)[number]);
   const order = UPDATE_CATEGORIES.map((_, step) => UPDATE_CATEGORIES[(startIndex + step) % UPDATE_CATEGORIES.length]!);
-  const hello = opener(input.phraseIndex, input.now, input.timeZone, input.hostName, input.mentionHost);
+  const clock = spokenClock(input.now, input.timeZone);
+  const frame: Frame = {
+    hostName: input.hostName,
+    mentionHost: input.mentionHost,
+    clock,
+    lastSongTitle: input.lastSongTitle,
+    phraseIndex: input.phraseIndex,
+  };
 
   const tryCategory = (category: (typeof UPDATE_CATEGORIES)[number]) => {
-    const picked = pickInCategory(category, input.brief, input.aired, now);
-    if (!picked) return null;
-    const script = `${hello} ${picked.line}`.replace(/\s+/g, " ").trim();
-    if (hasFluff(script)) return null;
-    return {
-      category,
-      title: picked.title,
-      script,
-      stories: picked.stories,
-      aired: picked.aired,
-    } satisfies UpdatePick;
+    const variant = input.phraseIndex + UPDATE_CATEGORIES.indexOf(category);
+    for (const candidate of candidatesFor(category, input.brief, input.aired, now, variant)) {
+      const script = frameBreak(candidate.body, frame).replace(/\s+/g, " ").trim();
+      if (breakProblems(script).length) continue;
+      return {
+        category,
+        title: candidate.title,
+        script,
+        stories: candidate.stories,
+        aired: candidate.aired,
+      } satisfies UpdatePick;
+    }
+    return null;
   };
 
   for (const category of order) {
@@ -128,73 +156,83 @@ export function pickUpdate(input: {
     if (again) return again;
   }
 
-  const clock = spokenClock(input.now, input.timeZone);
-  const back = input.lastSongTitle
-    ? `${hello} That was ${spoken(input.lastSongTitle)}. ${clock} in Kelowna.`
-    : `${hello} ${clock} in Kelowna.`;
+  // Sources failed or nothing is worth saying. Short station ID, no padding.
+  const named = input.mentionHost;
+  const song = input.lastSongTitle ? `That was ${spoken(input.lastSongTitle)}. ` : "";
+  const id = named
+    ? `${song}${input.hostName} here on ${ON_AIR_NAME}. ${clock} in Kelowna.`
+    : `${song}${clock} in Kelowna. ${ON_AIR_NAME}.`;
   return {
     category: "backsell",
     title: ON_AIR_NAME,
-    script: back.replace(/\s+/g, " ").trim(),
+    script: id.replace(/\s+/g, " ").trim(),
     stories: [],
     aired: [],
   };
 }
 
-function pickInCategory(category: (typeof UPDATE_CATEGORIES)[number], brief: ContentBrief, aired: AiredItem[], now: number) {
-  if (category === "roads") return firstStory(brief.roads, aired, now, "Road update");
-  if (category === "local") return firstStory(brief.news, aired, now, "Okanagan headlines");
-  if (category === "events") {
-    return firstStory([...brief.sports, ...brief.events], aired, now, "Around the valley");
-  }
-  if (category === "wider") return firstStory(brief.wider, aired, now, "Across B.C.");
-  if (category === "weather") return firstWeather(brief, aired, now);
-  return null;
-}
-
-function firstStory(stories: Story[], aired: AiredItem[], now: number, fallbackTitle: string) {
-  const story = stories.find((item) => usableStory(item, aired, now));
-  if (!story) return null;
-  return {
-    title: story.title || fallbackTitle,
-    line: factFromStory(story),
-    stories: [story],
-    aired: [storyMark(story)],
-  };
-}
-
-function firstWeather(brief: ContentBrief, aired: AiredItem[], now: number) {
-  const forecasts = brief.forecasts ?? [];
-  for (const forecast of forecasts) {
-    const alerts = (forecast.alerts ?? []).map((alert) => ({
-      title: alert.title,
-      url: alert.url,
-      source: "Environment Canada",
-      place: forecast.place,
-      publishedAt: now,
-      summary: alert.summary,
-    })) satisfies Story[];
-    for (const alert of alerts) {
-      if (!usableStory(alert, aired, now)) continue;
-      return {
-        title: `${forecast.place} weather`,
-        line: weatherLine(forecast.place, forecast),
-        stories: [alert],
-        aired: [
-          storyMark(alert),
-          { id: weatherId(forecast.place, new Date(now)), fingerprint: weatherFingerprint(forecast.place, forecast) },
-        ],
+function* candidatesFor(
+  category: (typeof UPDATE_CATEGORIES)[number],
+  brief: ContentBrief,
+  aired: AiredItem[],
+  now: number,
+  variant: number,
+): Generator<Candidate> {
+  if (category === "roads") {
+    for (const report of composeRoadReports(brief.roads, now)) {
+      if (!report.stories.some((story) => freshStory(story, aired, now))) continue;
+      yield {
+        title: `${report.place} conditions`,
+        body: report.text,
+        stories: report.stories,
+        aired: report.stories.map(storyMark),
       };
     }
-    const id = weatherId(forecast.place, new Date(now));
-    const fingerprint = weatherFingerprint(forecast.place, forecast);
-    if (!isFresh(aired, id, fingerprint, now)) continue;
-    return {
-      title: `${forecast.place} weather`,
-      line: weatherLine(forecast.place, forecast),
-      stories: [],
-      aired: [{ id, fingerprint }],
+    return;
+  }
+  if (category === "weather") {
+    const forecasts = brief.forecasts ?? [];
+    const notable = notableWeather(forecasts);
+    for (const item of notable) {
+      const forecast = forecasts.find((f) => f.place === item.place)!;
+      const id = weatherId(item.place, new Date(now));
+      const fingerprint = `${weatherFingerprint(item.place, forecast)} ${item.why}`;
+      if (!isFresh(aired, id, fingerprint, now)) continue;
+      const alert = forecast.alerts?.[0];
+      const alertStory: Story[] = alert
+        ? [{ title: alert.title, url: alert.url, source: "Environment Canada", place: item.place, publishedAt: now, summary: alert.summary, scope: "local" }]
+        : [];
+      if (alertStory[0] && !freshStory(alertStory[0], aired, now)) continue;
+      yield {
+        title: `${item.place} weather`,
+        body: item.text,
+        stories: alertStory,
+        aired: [...alertStory.map(storyMark), { id, fingerprint }],
+      };
+    }
+    return;
+  }
+  const pool =
+    category === "local"
+      ? brief.news
+      : category === "events"
+        ? [...brief.events, ...brief.sports]
+        : brief.wider;
+  const kind = category === "local" ? "local" : category === "events" ? "events" : "wider";
+  const ranked = pool
+    .filter((story) => isWorthAiring(story, kind, now))
+    .map((story) => ({ story, score: storyScore(story, now) }))
+    .sort((a, b) => b.score - a.score)
+    .map((row) => row.story);
+  for (const story of ranked) {
+    if (!freshStory(story, aired, now)) continue;
+    const text = composeStoryText(story);
+    if (!text || hasFluff(text)) continue;
+    yield {
+      title: story.title,
+      body: attribute(story, text, variant),
+      stories: [story],
+      aired: [storyMark(story)],
     };
   }
-  return null;
 }
