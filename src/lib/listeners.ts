@@ -529,7 +529,6 @@ export function buildReport(
 }
 
 async function readStore(): Promise<ListenerStore> {
-  if (cache) return cache;
   try {
     const raw = await readFile(listenersPath(), "utf8");
     cache = parseStore(JSON.parse(raw) as unknown);
@@ -540,7 +539,6 @@ async function readStore(): Promise<ListenerStore> {
 }
 
 function readStoreSync(): ListenerStore {
-  if (cache) return cache;
   try {
     cache = parseStore(JSON.parse(readFileSync(listenersPath(), "utf8")) as unknown);
   } catch {
@@ -589,8 +587,9 @@ export function rememberJeffDevice(deviceId: string) {
 export function listenerReport(at = Date.now(), opts: { excludeJeff?: boolean; includeTest?: boolean } = {}) {
   const timeZone = loadConfig().timezone || "America/Vancouver";
   return lock(async () => {
-    const store = finalizeStale(heartbeatOpen(await readStore(), at), at);
-    await writeStore(store);
+    const current = await readStore();
+    const store = finalizeStale(heartbeatOpen(current, at), at);
+    if (store !== current) await writeStore(store);
     return buildReport(store, at, {
       excludeJeff: opts.excludeJeff !== false,
       includeTest: opts.includeTest === true,

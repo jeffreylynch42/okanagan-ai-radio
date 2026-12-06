@@ -337,6 +337,38 @@ describe("listener store file", () => {
     assert.equal(hidden.today.listeners, 1);
     assert.equal(shown.today.listeners, 2);
   });
+
+  it("reloads from disk when another writer updates the file", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "oar-stale-"));
+    dirs.push(dir);
+    setListenersRootForTests(dir);
+    await startListening({ deviceId: "first", at: NOONISH - 20 * 60_000, ua: MAC });
+    await stopListening({ deviceId: "first", at: NOONISH - 10 * 60_000 });
+    const file = path.join(dir, "listeners.json");
+    const raw = JSON.parse(await readFile(file, "utf8")) as {
+      salt: string;
+      open: unknown[];
+      sessions: Record<string, unknown>[];
+      jeff: string[];
+      v: number;
+    };
+    raw.sessions.push({
+      id: "outside",
+      device: "second-hash",
+      start: NOONISH - 8 * 60_000,
+      end: NOONISH - 2 * 60_000,
+      durationMs: 6 * 60_000,
+      deviceType: "iPhone",
+      jeff: false,
+    });
+    const { writeFile } = await import("fs/promises");
+    await writeFile(file, JSON.stringify(raw));
+    const report = await listenerReport(NOONISH, { excludeJeff: true });
+    assert.equal(report.today.listeners, 2);
+    assert.equal(report.today.longest[0]!.deviceType, "Mac");
+    assert.ok(report.today.longest.some((row) => row.deviceType === "iPhone"));
+  });
+
 });
 
 describe("drop helper", () => {

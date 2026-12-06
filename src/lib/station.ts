@@ -178,12 +178,18 @@ class Station {
   addStreamListener(id: string, countable = false, meta?: Omit<SessionEvent, "deviceId" | "at">) {
     if (countable) this.streamListeners.set(id, Date.now());
     if (countable) {
-      void startListening({ deviceId: id, at: Date.now(), ...meta });
+      void startListening({ deviceId: id, at: Date.now(), ...meta }).catch((error) => {
+        console.error("[radio] listener start failed", error);
+      });
       void this.enqueue(() => this.fill());
     }
     return () => {
       this.streamListeners.delete(id);
-      if (countable) void stopListening({ deviceId: id, at: Date.now(), jeff: meta?.jeff, test: meta?.test });
+      if (countable) {
+        void stopListening({ deviceId: id, at: Date.now(), jeff: meta?.jeff, test: meta?.test }).catch((error) => {
+          console.error("[radio] listener stop failed", error);
+        });
+      }
     };
   }
 
