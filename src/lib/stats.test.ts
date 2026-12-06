@@ -10,6 +10,8 @@ import {
   formatCount,
   formatPercent,
   monthLabel,
+  spokenPeriod,
+  spokenFigures,
   percentChange,
   rankStatFacts,
   changeIsSane,
@@ -50,7 +52,13 @@ const fixture: SeriesData[] = [
   series("kel_starts", [pt("2025-10-01", 182, "2026-11-18T08:30:00-05:00"), pt("2026-09-01", 126, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 129, "2026-11-18T08:30:00-05:00")]),
   series("kel_starts_sf", [pt("2025-10-01", 20, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 27, "2026-11-18T08:30:00-05:00")]),
   series("kel_starts_apt", [pt("2025-10-01", 140, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 78, "2026-11-18T08:30:00-05:00")]),
-  series("kel_under", [pt("2025-10-01", 6197, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 3204, "2026-11-18T08:30:00-05:00")]),
+  series("kel_under", [
+    pt("2025-10-01", 6197, "2026-11-18T08:30:00-05:00"),
+    pt("2025-11-01", 5768, "2026-11-18T08:30:00-05:00"),
+    pt("2026-08-01", 4034, "2026-11-18T08:30:00-05:00"),
+    pt("2026-09-01", 3862, "2026-11-18T08:30:00-05:00"),
+    pt("2026-10-01", 3204, "2026-11-18T08:30:00-05:00"),
+  ]),
   series("kel_complete", [pt("2025-10-01", 188, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 839, "2026-11-18T08:30:00-05:00")]),
   series("ca_starts", [pt("2025-10-01", 19806, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 21059, "2026-11-18T08:30:00-05:00")]),
   series("ca_starts_sf", [pt("2025-10-01", 4003, "2026-11-18T08:30:00-05:00"), pt("2026-10-01", 3498, "2026-11-18T08:30:00-05:00")]),
@@ -64,12 +72,20 @@ const fixture: SeriesData[] = [
 ];
 
 function numbersIn(text: string) {
-  return text.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
+  return spokenFigures(text);
+}
+
+const NOW = Date.parse("2026-12-05T19:00:00-07:00");
+function factsFrom(data = fixture) {
+  return composeStatFacts(data, NOW);
 }
 
 describe("official stats", () => {
   it("speaks months, counts and percents plainly", () => {
     assert.equal(monthLabel("2026-11-01"), "November 2026");
+    assert.equal(spokenPeriod("2026-11-01", NOW), "last month");
+    assert.equal(spokenPeriod("2026-10-01", NOW), "in October");
+    assert.equal(spokenPeriod("2026-09-01", NOW), "in September");
     assert.equal(formatCount(136900), "136,900");
     assert.equal(formatPercent(8), "8");
     assert.equal(formatPercent(6.4), "6.4");
@@ -84,34 +100,35 @@ describe("official stats", () => {
   });
 
   it("builds short sourced breaks from fetched points only, including surprising ones", () => {
-    const facts = composeStatFacts(fixture);
+    const facts = factsFrom();
     assert.ok(facts.length >= 6);
     const surprise = facts.filter((fact) => fact.kind === "surprise");
     assert.ok(surprise.length >= 3, surprise.map((f) => f.id).join(","));
     const kelStarts = facts.find((fact) => fact.id === "kel-starts")!;
-    assert.match(kelStarts.body, /129 homes in October 2026/);
-    assert.match(kelStarts.body, /27 of them single-family/);
+    assert.match(kelStarts.body, /129 homes in October/);
+    assert.match(kelStarts.body, /182 a year ago/);
     assert.match(kelStarts.body, /CMHC/);
-    assert.match(kelStarts.body, /182/);
+    assert.doesNotMatch(kelStarts.body, /single-family|apartments/);
     const kelJobless = facts.find((fact) => fact.id === "kel-unemployment")!;
-    assert.match(kelJobless.body, /8 percent in November 2026/);
-    assert.match(kelJobless.body, /9\.6 percent in the Kelowna area in October 2026/);
-    assert.match(kelJobless.body, /In B\.C\., the rate was 5\.9 percent in November 2026/);
-    assert.match(kelJobless.body, /A year earlier, the Kelowna-area rate was 10\.4 percent, in November 2025/);
-    assert.doesNotMatch(kelJobless.body, /B\.C\. rate was 5\.9 percent, and a year earlier it was 10\.4/);
-    assert.match(kelJobless.body, /three-month average/);
-    assert.match(kelJobless.body, /Statistics Canada/);
+    assert.match(kelJobless.body, /Kelowna's jobless rate fell to 8 percent last month/);
+    assert.match(kelJobless.body, /down from 10\.4 a year ago/);
+    assert.match(kelJobless.body, /Statistics Canada says/);
+    assert.doesNotMatch(kelJobless.body, /9\.6|5\.9|November 2026|three-month average|Kelowna area/);
     const gas = facts.find((fact) => fact.id === "gasoline")!;
     assert.equal(gas.kind, "surprise");
-    assert.match(gas.body, /31 percent in October 2026 from a year earlier/);
-    assert.match(gas.body, /In B\.C\., gasoline prices were up 28 percent in October 2026 from a year earlier/);
+    assert.match(gas.body, /Gas prices in B\.C\. were up 28 percent in October from a year ago/);
+    assert.match(gas.body, /Statistics Canada says/);
+    assert.doesNotMatch(gas.body, /31 percent|November/);
     const retail = facts.find((fact) => fact.id.startsWith("bc-jobs") && /retail/.test(fact.body))!;
     assert.match(retail.body, /317,200/);
     assert.match(retail.body, /24,600/);
     for (const fact of facts) {
       assert.equal(hasFluff(fact.body), false, fact.body);
       assert.deepEqual(breakProblems(fact.body), [], fact.body);
-      assert.ok(fact.body.split(/\s+/).length <= 68, fact.body);
+      const words = fact.body.split(/\s+/).filter(Boolean);
+      assert.ok(words.length <= 40, `${words.length} ${fact.body}`);
+      assert.ok(spokenFigures(fact.body).length <= 2, fact.body);
+      assert.doesNotMatch(fact.body, /in the Kelowna area|November 2026|October 2026|September 2026/);
       assert.ok(fact.source === "Statistics Canada" || fact.source === "CMHC");
       assert.ok(fact.period);
     }
@@ -152,7 +169,7 @@ describe("official stats", () => {
     allowed.add("5.9");
     allowed.add("10.4");
     allowed.add("9.6");
-    for (const fact of composeStatFacts(fixture)) {
+    for (const fact of factsFrom()) {
       for (const raw of numbersIn(fact.body)) {
         const year = /(?:19|20)\d{2}/.test(raw);
         if (year) continue;
@@ -183,13 +200,13 @@ describe("official stats", () => {
       const points = item.points.map((point) => point.refPer === "2026-11-01" ? { ...point, value: 1369.0 } : point);
       return { ...item, points };
     });
-    const facts = composeStatFacts(broken);
+    const facts = composeStatFacts(broken, NOW);
     const kel = facts.find((fact) => fact.id === "kel-employment");
     assert.equal(kel, undefined);
   });
 
   it("airs stats as an occasional slot and does not repeat the same one right away", () => {
-    const facts = composeStatFacts(fixture);
+    const facts = factsFrom();
     const brief: ContentBrief = {
       fetchedAt: Date.now(),
       weather: null,

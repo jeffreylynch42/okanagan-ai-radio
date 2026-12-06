@@ -99,6 +99,47 @@ export function monthLabel(refPer: string) {
   return month ? `${month} ${match[1]}` : refPer;
 }
 
+export function monthName(refPer: string) {
+  const match = /^(\d{4})-(\d{2})/.exec(refPer);
+  if (!match) return refPer;
+  return MONTHS[Number(match[2]) - 1] ?? refPer;
+}
+
+export function spokenPeriod(refPer: string, now = Date.now(), timeZone = "America/Cambridge_Bay") {
+  const match = /^(\d{4})-(\d{2})/.exec(refPer);
+  if (!match) return monthLabel(refPer);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric" }).formatToParts(new Date(now));
+  const nowYear = Number(parts.find((part) => part.type === "year")?.value);
+  const nowMonth = Number(parts.find((part) => part.type === "month")?.value);
+  if (!nowYear || !nowMonth) return monthLabel(refPer);
+  const offset = (nowYear - year) * 12 + (nowMonth - month);
+  if (offset === 1) return "last month";
+  if (offset === 0) return "this month";
+  const name = MONTHS[month - 1];
+  if (!name) return monthLabel(refPer);
+  if (year === nowYear) return `in ${name}`;
+  return `in ${name} ${year}`;
+}
+
+export function spokenFigures(text: string) {
+  return (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? [])
+    .map((raw) => raw.replace(/,+$/, ""))
+    .filter((raw) => raw && !/^(?:19|20)\d{2}$/.test(raw));
+}
+
+function sourceClose(line: string, source: "Statistics Canada" | "CMHC", extra?: string) {
+  const text = `${line}, ${source} says.`;
+  return extra ? `${text} ${extra}` : text;
+}
+
+function movedTo(current: number, compare: number) {
+  if (current < compare) return "fell to";
+  if (current > compare) return "rose to";
+  return "held at";
+}
+
 export function formatCount(value: number) {
   const rounded = Math.round(value);
   return Math.abs(rounded).toLocaleString("en-US").replace(/\u00a0/g, ",");
@@ -239,7 +280,7 @@ function fact(input: {
   const releasedAt = releaseMs(input.point);
   const period = monthLabel(input.point.refPer);
   const text = input.body.replace(/\s+/g, " ").trim();
-  if (!text || wordsIn(text) > 68 || breakProblems(text).length) return null;
+  if (!text || wordsIn(text) > 40 || spokenFigures(text).length > 2 || breakProblems(text).length) return null;
   const defs = [input.def, ...(input.extraDefs ?? [])];
   return {
     id: input.id,
@@ -258,12 +299,13 @@ function get(map: Map<string, SeriesData>, id: string) {
   return map.get(id);
 }
 
-export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
+export function composeStatFacts(seriesList: SeriesData[], now = Date.now()): StatFact[] {
   const map = new Map(seriesList.map((item) => [item.def.id, item]));
   const out: StatFact[] = [];
   const add = (item: StatFact | null) => {
     if (item) out.push(item);
   };
+  const when = (refPer: string) => spokenPeriod(refPer, now);
 
   const kelUnemp = get(map, "kel_unemp");
   const kelEmp = get(map, "kel_emp");
@@ -278,45 +320,54 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
     const prev = previous(kelUnemp, kelU);
     const yoy = yearAgo(kelUnemp, kelU);
     const kel = scaleValue(kelU.value, kelUnemp.def);
-    const prevOk = prev && changeIsSane({ current: kel, compare: scaleValue(prev.value, kelUnemp.def), history: scaledHistory(kelUnemp) });
-    const yoyOk = yoy && yoyUsable(kelUnemp, kelU, yoy);
-    const monthBit = prevOk && prev
-      ? `, ${kel <= scaleValue(prev.value, kelUnemp.def) ? "down" : "up"} from ${formatPercent(scaleValue(prev.value, kelUnemp.def))} percent in the Kelowna area in ${monthLabel(prev.refPer)}`
-      : "";
-    let meaning = "That's a three-month average, seasonally adjusted.";
-    const bits: string[] = [];
-    if (bcU && bcUnemp) {
-      bits.push(`In B.C., the rate was ${formatPercent(scaleValue(bcU.value, bcUnemp.def))} percent in ${monthLabel(bcU.refPer)}`);
+    const prevVal = prev ? scaleValue(prev.value, kelUnemp.def) : null;
+    const yoyVal = yoy ? scaleValue(yoy.value, kelUnemp.def) : null;
+    const prevOk = prev && prevVal != null && changeIsSane({ current: kel, compare: prevVal, history: scaledHistory(kelUnemp) });
+    const yoyOk = yoy && yoyVal != null && yoyUsable(kelUnemp, kelU, yoy);
+    const yoyMove = yoyOk && yoyVal != null ? Math.abs(kel - yoyVal) : -1;
+    const prevMove = prevOk && prevVal != null ? Math.abs(kel - prevVal) : -1;
+    let compare = "";
+    let compareVal: number | null = null;
+    if (yoyOk && yoyVal != null && yoyMove >= prevMove) {
+      compareVal = yoyVal;
+      compare = `, down from ${formatPercent(yoyVal)} a year ago`.replace("down from", kel < yoyVal ? "down from" : kel > yoyVal ? "up from" : "same as");
+    } else if (prevOk && prev && prevVal != null) {
+      compareVal = prevVal;
+      const dir = kel < prevVal ? "down from" : kel > prevVal ? "up from" : "same as";
+      compare = `, ${dir} ${formatPercent(prevVal)} ${when(prev.refPer)}`;
     }
-    if (yoyOk && yoy) {
-      bits.push(`A year earlier, the Kelowna-area rate was ${formatPercent(scaleValue(yoy.value, kelUnemp.def))} percent, in ${monthLabel(yoy.refPer)}`);
-    }
-    if (bits.length) meaning = `That's a three-month average. ${bits.join(". ")}.`;
+    const verb = compareVal != null ? movedTo(kel, compareVal) : "was";
     add(fact({
       id: "kel-unemployment",
-      kind: prev && Math.abs(kel - scaleValue(prev.value, kelUnemp.def)) >= 0.8 ? "surprise" : "core",
+      kind: (yoyVal != null && Math.abs(kel - yoyVal) >= 0.8) || (prevVal != null && Math.abs(kel - prevVal) >= 0.8) ? "surprise" : "core",
       title: "Kelowna unemployment",
-      body: `The jobless rate in the Kelowna area was ${formatPercent(kel)} percent in ${monthLabel(kelU.refPer)}${monthBit}, according to Statistics Canada. ${meaning}`,
+      body: sourceClose(`Kelowna's jobless rate ${verb} ${formatPercent(kel)} percent ${when(kelU.refPer)}${compare}`, "Statistics Canada"),
       point: kelU,
       def: kelUnemp.def,
-      extraDefs: [bcUnemp?.def].filter(Boolean) as SeriesDef[],
     }));
   }
 
   const kelE = latest(kelEmp);
   if (kelE && kelEmp && pointIsSane(kelEmp, kelE)) {
     const prev = previous(kelEmp, kelE);
+    const yoy = yearAgo(kelEmp, kelE);
     const jobs = scaleValue(kelE.value, kelEmp.def);
-    const change = prev ? scaleValue(kelE.value, kelEmp.def) - scaleValue(prev.value, kelEmp.def) : null;
-    const changeOk = change != null && prev && changeIsSane({ current: jobs, compare: scaleValue(prev.value, kelEmp.def), history: scaledHistory(kelEmp) });
-    const changeBit = changeOk
-      ? `, ${change! >= 0 ? "up" : "down"} ${formatCount(change!)} from ${formatCount(scaleValue(prev!.value, kelEmp.def))} in the Kelowna area in ${monthLabel(prev!.refPer)}`
+    const prevJobs = prev ? scaleValue(prev.value, kelEmp.def) : null;
+    const yoyJobs = yoy ? scaleValue(yoy.value, kelEmp.def) : null;
+    const prevOk = prev && prevJobs != null && changeIsSane({ current: jobs, compare: prevJobs, history: scaledHistory(kelEmp) });
+    const yoyOk = yoy && yoyJobs != null && yoyUsable(kelEmp, kelE, yoy);
+    const prevDelta = prevOk && prevJobs != null ? jobs - prevJobs : null;
+    const yoyDelta = yoyOk && yoyJobs != null ? jobs - yoyJobs : null;
+    const useMonth = prevDelta != null && (yoyDelta == null || Math.abs(prevDelta) >= Math.abs(yoyDelta));
+    const delta = useMonth ? prevDelta : yoyDelta;
+    const changeBit = delta != null
+      ? `, ${delta >= 0 ? "up" : "down"} ${formatCount(delta)}${useMonth ? "" : " from a year ago"}`
       : "";
     add(fact({
       id: "kel-employment",
-      kind: change != null && Math.abs(change) >= 4000 ? "surprise" : "core",
+      kind: delta != null && Math.abs(delta) >= 4000 ? "surprise" : "core",
       title: "Kelowna employment",
-      body: `Employment in the Kelowna area was ${formatCount(jobs)} in ${monthLabel(kelE.refPer)}${changeBit}, Statistics Canada says. That's a three-month average of people with a job, seasonally adjusted.`,
+      body: sourceClose(`Kelowna employment ${delta != null && delta >= 0 ? "rose to" : delta != null ? "fell to" : "was"} ${formatCount(jobs)} ${when(kelE.refPer)}${changeBit}`, "Statistics Canada"),
       point: kelE,
       def: kelEmp.def,
     }));
@@ -327,14 +378,15 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
     const prevJobs = jobs ? previous(caEmp, jobs) : null;
     const delta = jobs && prevJobs ? scaleValue(jobs.value, caEmp.def) - scaleValue(prevJobs.value, caEmp.def) : null;
     const jobOk = jobs && prevJobs && delta != null && changeIsSane({ current: scaleValue(jobs.value, caEmp.def), compare: scaleValue(prevJobs.value, caEmp.def), history: scaledHistory(caEmp) });
-    const jobBit = jobOk
-      ? ` Canada ${delta! >= 0 ? "added" : "lost"} ${formatCount(delta!)} jobs in ${monthLabel(jobs!.refPer)}, seasonally adjusted.`
-      : "";
+    const rate = formatPercent(scaleValue(caU.value, caUnemp.def));
+    const line = jobOk && delta != null
+      ? `Canada's jobless rate was ${rate} percent ${when(caU.refPer)}, and employers ${delta >= 0 ? "added" : "cut"} ${formatCount(delta)} jobs`
+      : `Canada's jobless rate was ${rate} percent ${when(caU.refPer)}`;
     add(fact({
       id: "canada-unemployment",
       kind: "core",
       title: "Canada unemployment",
-      body: `Canada's unemployment rate was ${formatPercent(scaleValue(caU.value, caUnemp.def))} percent in ${monthLabel(caU.refPer)}, according to Statistics Canada.${jobBit} That's the official monthly count from the Labour Force Survey.`,
+      body: sourceClose(line, "Statistics Canada"),
       point: caU,
       def: caUnemp.def,
       extraDefs: [caEmp.def],
@@ -346,14 +398,15 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
     const prevJobs = jobs ? previous(bcEmp, jobs) : null;
     const delta = jobs && prevJobs ? scaleValue(jobs.value, bcEmp.def) - scaleValue(prevJobs.value, bcEmp.def) : null;
     const jobOk = jobs && prevJobs && delta != null && changeIsSane({ current: scaleValue(jobs.value, bcEmp.def), compare: scaleValue(prevJobs.value, bcEmp.def), history: scaledHistory(bcEmp) });
-    const jobBit = jobOk
-      ? ` B.C. ${delta! >= 0 ? "added" : "lost"} ${formatCount(delta!)} jobs in ${monthLabel(jobs!.refPer)}.`
-      : "";
+    const rate = formatPercent(scaleValue(bcU.value, bcUnemp.def));
+    const line = jobOk && delta != null
+      ? `B.C.'s jobless rate was ${rate} percent ${when(bcU.refPer)}, and employers ${delta >= 0 ? "added" : "cut"} ${formatCount(delta)} jobs`
+      : `B.C.'s jobless rate was ${rate} percent ${when(bcU.refPer)}`;
     add(fact({
       id: "bc-unemployment",
       kind: "core",
       title: "B.C. unemployment",
-      body: `B.C.'s unemployment rate was ${formatPercent(scaleValue(bcU.value, bcUnemp.def))} percent in ${monthLabel(bcU.refPer)}, according to Statistics Canada.${jobBit} That's the monthly, seasonally adjusted figure.`,
+      body: sourceClose(line, "Statistics Canada"),
       point: bcU,
       def: bcUnemp.def,
       extraDefs: [bcEmp.def],
@@ -361,27 +414,21 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
   }
 
   const bcEarn = get(map, "bc_earn");
-  const caEarn = get(map, "ca_earn");
   const earn = latest(bcEarn);
   if (earn && bcEarn && pointIsSane(bcEarn, earn)) {
     const yoy = yearAgo(bcEarn, earn);
     const dollars = scaleValue(earn.value, bcEarn.def);
     const yoyOk = yoy && yoyUsable(bcEarn, earn, yoy);
     const yoyBit = yoyOk && yoy
-      ? `, ${dollars >= scaleValue(yoy.value, bcEarn.def) ? "up" : "down"} from ${formatDollars(scaleValue(yoy.value, bcEarn.def))} dollars in B.C. in ${monthLabel(yoy.refPer)}`
+      ? `, ${dollars >= scaleValue(yoy.value, bcEarn.def) ? "up" : "down"} from ${formatDollars(scaleValue(yoy.value, bcEarn.def))} a year ago`
       : "";
-    const ca = latest(caEarn);
-    const meaning = ca && caEarn
-      ? `The Canadian average in ${monthLabel(ca.refPer)} was ${formatDollars(scaleValue(ca.value, caEarn.def))} dollars, before taxes, including overtime.`
-      : `That's the average weekly pay, before taxes, including overtime.`;
     add(fact({
       id: "bc-earnings",
       kind: "core",
       title: "B.C. average weekly earnings",
-      body: `Average weekly earnings in B.C. were ${formatDollars(dollars)} dollars in ${monthLabel(earn.refPer)}${yoyBit}, Statistics Canada says. ${meaning}`,
+      body: sourceClose(`Average weekly pay in B.C. ${yoyOk && yoy && dollars >= scaleValue(yoy.value, bcEarn.def) ? "rose to" : yoyOk ? "fell to" : "was"} ${formatDollars(dollars)} dollars ${when(earn.refPer)}${yoyBit}`, "Statistics Canada"),
       point: earn,
       def: bcEarn.def,
-      extraDefs: [caEarn?.def].filter(Boolean) as SeriesDef[],
     }));
   }
 
@@ -390,51 +437,40 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
   const kelApt = get(map, "kel_starts_apt");
   const start = latest(kelStarts);
   if (start && kelStarts && pointIsSane(kelStarts, start, "flow")) {
-    const sf = latest(kelSf);
-    const apt = latest(kelApt);
     const yoy = yearAgo(kelStarts, start);
     const total = Math.round(scaleValue(start.value, kelStarts.def));
-    const sfN = sf && sf.refPer === start.refPer && kelSf ? Math.round(scaleValue(sf.value, kelSf.def)) : null;
-    const aptN = apt && apt.refPer === start.refPer && kelApt ? Math.round(scaleValue(apt.value, kelApt.def)) : null;
-    const multi = sfN != null ? total - sfN : null;
-    const typeBit = sfN != null
-      ? `, ${formatCount(sfN)} of them single-family${aptN != null ? ` and ${formatCount(aptN)} apartments` : ""}`
-      : "";
     const yoyOk = yoy && yoyUsable(kelStarts, start, yoy, "flow");
-    const meaning = yoyOk && yoy
-      ? `That's ${formatChangePct(percentChange(total, scaleValue(yoy.value, kelStarts.def)) ?? 0)} percent ${total >= scaleValue(yoy.value, kelStarts.def) ? "more" : "fewer"} than the ${formatCount(scaleValue(yoy.value, kelStarts.def))} started in the Kelowna area in ${monthLabel(yoy.refPer)}.`
-      : `Those are actual monthly starts for the Kelowna census metropolitan area, not a yearly rate.`;
+    const yoyN = yoyOk && yoy ? Math.round(scaleValue(yoy.value, kelStarts.def)) : null;
+    const yoyBit = yoyN != null
+      ? `, ${total >= yoyN ? "up" : "down"} from ${formatCount(yoyN)} a year ago`
+      : "";
     add(fact({
       id: "kel-starts",
-      kind: yoyOk && yoy && Math.abs(percentChange(total, scaleValue(yoy.value, kelStarts.def)) ?? 0) >= 15 ? "surprise" : "core",
+      kind: yoyN != null && Math.abs(percentChange(total, yoyN) ?? 0) >= 15 ? "surprise" : "core",
       title: "Kelowna housing starts",
-      body: `Kelowna-area builders started ${formatCount(total)} homes in ${monthLabel(start.refPer)}${typeBit}, says CMHC. ${meaning}`,
+      body: sourceClose(`Kelowna builders started ${formatCount(total)} homes ${when(start.refPer)}${yoyBit}`, "CMHC"),
       point: start,
       def: kelStarts.def,
       extraDefs: [kelSf?.def, kelApt?.def].filter(Boolean) as SeriesDef[],
     }));
-    void multi;
   }
 
   const kelUnder = get(map, "kel_under");
   const kelDone = get(map, "kel_complete");
   const under = latest(kelUnder);
-  const done = latest(kelDone);
   if (under && kelUnder && start && start.refPer === under.refPer && pointIsSane(kelUnder, under)) {
     const yoy = yearAgo(kelUnder, under);
     const n = Math.round(scaleValue(under.value, kelUnder.def));
-    const finished = done && done.refPer === under.refPer && kelDone ? Math.round(scaleValue(done.value, kelDone.def)) : null;
     const yoyN = yoy ? Math.round(scaleValue(yoy.value, kelUnder.def)) : null;
-    const yoyOk = yoy && yoyUsable(kelUnder, under, yoy);
-    const meaning = [
-      finished != null ? `Builders in the Kelowna area finished ${formatCount(finished)} homes that month, against ${formatCount(Math.round(scaleValue(start.value, kelStarts!.def)))} starts` : null,
-      yoyOk && yoyN != null && yoy ? `In ${monthLabel(yoy.refPer)}, ${formatCount(yoyN)} homes were under construction in the Kelowna area` : null,
-    ].filter(Boolean).join(". ");
+    const yoyOk = yoy && yoyN != null && yoyUsable(kelUnder, under, yoy);
+    const yoyBit = yoyOk && yoyN != null
+      ? `, ${n >= yoyN ? "up" : "down"} from ${formatCount(yoyN)} a year ago`
+      : "";
     add(fact({
       id: "kel-pipeline",
-      kind: "surprise",
+      kind: yoyOk && yoyN != null && Math.abs(percentChange(n, yoyN) ?? 0) >= 15 ? "surprise" : "core",
       title: "Kelowna homes under construction",
-      body: `${formatCount(n)} homes were under construction in the Kelowna area in ${monthLabel(under.refPer)}, CMHC says. ${meaning}.`,
+      body: sourceClose(`Homes under construction in Kelowna ${yoyOk && yoyN != null ? movedTo(n, yoyN) : "were"} ${formatCount(n)} ${when(under.refPer)}${yoyBit}`, "CMHC"),
       point: under,
       def: kelUnder.def,
       extraDefs: [kelDone?.def, kelStarts?.def].filter(Boolean) as SeriesDef[],
@@ -447,18 +483,17 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
   const caS = latest(caStarts);
   if (caS && caStarts && pointIsSane(caStarts, caS, "flow")) {
     const yoy = yearAgo(caStarts, caS);
-    const sf = latest(caSf);
     const total = Math.round(scaleValue(caS.value, caStarts.def));
-    const sfN = sf && sf.refPer === caS.refPer && caSf ? Math.round(scaleValue(sf.value, caSf.def)) : null;
     const yoyOk = yoy && yoyUsable(caStarts, caS, yoy, "flow");
-    const yoyBit = yoyOk && yoy
-      ? `, ${total >= scaleValue(yoy.value, caStarts.def) ? "up" : "down"} from ${formatCount(scaleValue(yoy.value, caStarts.def))} in Canada in ${monthLabel(yoy.refPer)}`
+    const yoyN = yoyOk && yoy ? Math.round(scaleValue(yoy.value, caStarts.def)) : null;
+    const yoyBit = yoyN != null
+      ? `, ${total >= yoyN ? "up" : "down"} from ${formatCount(yoyN)} a year ago`
       : "";
     add(fact({
       id: "canada-starts",
       kind: "core",
       title: "Canada housing starts",
-      body: `Builders started ${formatCount(total)} homes in ${monthLabel(caS.refPer)} in Canadian centres of 10,000 people or more${sfN != null ? `, ${formatCount(sfN)} of them single-family` : ""}${yoyBit}, says CMHC. That's the actual monthly count, not a seasonally adjusted annual rate.`,
+      body: sourceClose(`Canada started ${formatCount(total)} homes ${when(caS.refPer)}${yoyBit}`, "CMHC"),
       point: caS,
       def: caStarts.def,
       extraDefs: [caSf?.def, caMulti?.def].filter(Boolean) as SeriesDef[],
@@ -471,14 +506,15 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
     const yoy = yearAgo(bcStarts, bcS);
     const total = Math.round(scaleValue(bcS.value, bcStarts.def));
     const yoyOk = yoy && yoyUsable(bcStarts, bcS, yoy, "flow");
-    const yoyBit = yoyOk && yoy
-      ? `, ${total >= scaleValue(yoy.value, bcStarts.def) ? "up" : "down"} from ${formatCount(scaleValue(yoy.value, bcStarts.def))} in B.C. in ${monthLabel(yoy.refPer)}`
+    const yoyN = yoyOk && yoy ? Math.round(scaleValue(yoy.value, bcStarts.def)) : null;
+    const yoyBit = yoyN != null
+      ? `, ${total >= yoyN ? "up" : "down"} from ${formatCount(yoyN)} a year ago`
       : "";
     add(fact({
       id: "bc-starts",
-      kind: yoyOk && yoy && Math.abs(percentChange(total, scaleValue(yoy.value, bcStarts.def)) ?? 0) >= 15 ? "surprise" : "core",
+      kind: yoyN != null && Math.abs(percentChange(total, yoyN) ?? 0) >= 15 ? "surprise" : "core",
       title: "B.C. housing starts",
-      body: `B.C. builders started ${formatCount(total)} homes in ${monthLabel(bcS.refPer)} in centres of 10,000 people or more${yoyBit}, says CMHC. That's the actual monthly count for the province's cities and towns.`,
+      body: sourceClose(`B.C. builders started ${formatCount(total)} homes ${when(bcS.refPer)}${yoyBit}`, "CMHC"),
       point: bcS,
       def: bcStarts.def,
     }));
@@ -498,28 +534,21 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
   if (cpi && cpiSeries && pointIsSane(cpiSeries, cpi)) {
     const yoy = yearAgo(cpiSeries, cpi);
     const yoyPct = yoy ? percentChange(cpi.value, yoy.value) : null;
-    const other = cpiSeries.def.id === "bc_cpi" ? caCpi : bcCpi;
-    const otherPt = latest(other);
-    const otherYoy = other && otherPt ? yearAgo(other, otherPt) : null;
-    const otherPct = other && otherPt && otherYoy ? percentChange(otherPt.value, otherYoy.value) : null;
     const place = cpiSeries.def.id === "bc_cpi" ? "B.C." : "Canada";
     const rentSeries = place === "B.C." ? bcRent : caRent;
     const rent = latest(rentSeries);
     const rentYoy = rent && rentSeries ? yearAgo(rentSeries, rent) : null;
     const rentPct = rent && rentYoy && rentSeries ? percentChange(rent.value, rentYoy.value) : null;
+    const rentOk = rent && rentYoy && rentSeries && yoyUsable(rentSeries, rent, rentYoy);
     if (yoyPct != null && yoy && yoyUsable(cpiSeries, cpi, yoy)) {
-      const rentOk = rent && rentYoy && rentSeries && yoyUsable(rentSeries, rent, rentYoy);
-      const otherOk = other && otherPt && otherYoy && yoyUsable(other, otherPt, otherYoy);
-      const meaning = rentOk && rentPct != null && rent
-        ? `Rents in ${place} were up ${formatPercent(rentPct)} percent in ${monthLabel(rent.refPer)} from a year earlier.`
-        : otherOk && otherPct != null && otherPt
-          ? `In ${place === "B.C." ? "Canada" : "B.C."}, the all-items index was up ${formatPercent(otherPct)} percent in ${monthLabel(otherPt.refPer)} from a year earlier.`
-          : `That's the Consumer Price Index, not seasonally adjusted.`;
+      const rentBit = rentOk && rentPct != null
+        ? `, with rents ${rentPct >= 0 ? "up" : "down"} ${formatPercent(Math.abs(rentPct))} percent`
+        : "";
       add(fact({
         id: "cpi-inflation",
         kind: "core",
         title: `${place} inflation`,
-        body: `Consumer prices in ${place} were ${formatPercent(yoyPct)} percent higher in ${monthLabel(cpi.refPer)} than a year earlier, according to Statistics Canada. ${meaning}`,
+        body: sourceClose(`Consumer prices in ${place} were ${formatPercent(yoyPct)} percent higher ${when(cpi.refPer)} than a year ago${rentBit}`, "Statistics Canada"),
         point: cpi,
         def: cpiSeries.def,
         extraDefs: [caCpi?.def, caRent?.def, bcRent?.def].filter(Boolean) as SeriesDef[],
@@ -527,26 +556,25 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
     }
   }
 
-  const gas = latest(caGas);
-  if (gas && caGas && pointIsSane(caGas, gas)) {
-    const yoy = yearAgo(caGas, gas);
-    const yoyPct = yoy ? percentChange(gas.value, yoy.value) : null;
-    const bc = latest(bcGas);
-    const bcYoy = bc && bcGas ? yearAgo(bcGas, bc) : null;
-    const bcPct = bc && bcYoy && bcGas ? percentChange(bc.value, bcYoy.value) : null;
-    if (yoyPct != null && yoy && Math.abs(yoyPct) >= 8 && yoyUsable(caGas, gas, yoy)) {
-      const bcOk = bc && bcYoy && bcGas && yoyUsable(bcGas, bc, bcYoy);
-      const meaning = bcOk && bcPct != null && bc
-        ? `In B.C., gasoline prices were ${bcPct >= 0 ? "up" : "down"} ${formatChangePct(bcPct)} percent in ${monthLabel(bc.refPer)} from a year earlier.`
-        : `That's the official gasoline index in the Consumer Price Index, not a pump price in dollars.`;
+  const bcGasPt = latest(bcGas);
+  const caGasPt = latest(caGas);
+  const gasLead = bcGasPt && bcGas ? { point: bcGasPt, series: bcGas, place: "B.C." as const } : caGasPt && caGas ? { point: caGasPt, series: caGas, place: "Canada" as const } : null;
+  if (gasLead) {
+    const yoy = yearAgo(gasLead.series, gasLead.point);
+    const yoyPct = yoy ? percentChange(gasLead.point.value, yoy.value) : null;
+    if (yoyPct != null && yoy && Math.abs(yoyPct) >= 8 && yoyUsable(gasLead.series, gasLead.point, yoy) && pointIsSane(gasLead.series, gasLead.point)) {
       add(fact({
         id: "gasoline",
         kind: "surprise",
         title: "Gasoline prices",
-        body: `Gasoline prices in Canada were ${yoyPct >= 0 ? "up" : "down"} ${formatChangePct(yoyPct)} percent in ${monthLabel(gas.refPer)} from a year earlier, Statistics Canada says. ${meaning}`,
-        point: gas,
-        def: caGas.def,
-        extraDefs: [bcGas?.def].filter(Boolean) as SeriesDef[],
+        body: sourceClose(
+          `Gas prices in ${gasLead.place} were ${yoyPct >= 0 ? "up" : "down"} ${formatChangePct(yoyPct)} percent ${when(gasLead.point.refPer)} from a year ago`,
+          "Statistics Canada",
+          "That's been showing up at the pump.",
+        ),
+        point: gasLead.point,
+        def: gasLead.series.def,
+        extraDefs: [caGas?.def, bcGas?.def].filter((def) => def && def.id !== gasLead.series.def.id) as SeriesDef[],
       }));
     }
   }
@@ -562,7 +590,7 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
         id: "food-prices",
         kind: Math.abs(yoyPct) >= 5 ? "surprise" : "core",
         title: `${place} food prices`,
-        body: `Grocery and restaurant prices in ${place} were ${yoyPct >= 0 ? "up" : "down"} ${formatChangePct(yoyPct)} percent in ${monthLabel(food.refPer)} from a year earlier, according to Statistics Canada. That's the food component of the Consumer Price Index.`,
+        body: sourceClose(`Grocery and restaurant prices in ${place} were ${yoyPct >= 0 ? "up" : "down"} ${formatChangePct(yoyPct)} percent ${when(food.refPer)} from a year ago`, "Statistics Canada"),
         point: food,
         def: foodSeries.def,
       }));
@@ -572,8 +600,8 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
   const industries: { id: string; label: string }[] = [
     { id: "bc_retail", label: "retail" },
     { id: "bc_const", label: "construction" },
-    { id: "bc_health", label: "health care and social assistance" },
-    { id: "bc_foodsvc", label: "accommodation and food services" },
+    { id: "bc_health", label: "health care" },
+    { id: "bc_foodsvc", label: "hotels and restaurants" },
     { id: "bc_mfg", label: "manufacturing" },
   ];
   const industryMoves: { label: string; delta: number; jobs: number; point: StatPoint; def: SeriesDef; yoy: number; yoyPer: string }[] = [];
@@ -597,7 +625,7 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
       id: `bc-jobs-${top.def.id}`,
       kind: "surprise",
       title: `B.C. ${top.label} jobs`,
-      body: `B.C. ${top.label} employed ${formatCount(top.jobs)} people in ${monthLabel(top.point.refPer)}, ${top.delta >= 0 ? "up" : "down"} ${formatCount(top.delta)} from ${monthLabel(top.yoyPer)}, according to Statistics Canada. That's the seasonally adjusted monthly count for the province.`,
+      body: sourceClose(`B.C. ${top.label} employed ${formatCount(top.jobs)} people ${when(top.point.refPer)}, ${top.delta >= 0 ? "up" : "down"} ${formatCount(top.delta)} from a year ago`, "Statistics Canada"),
       point: top.point,
       def: top.def,
     }));
@@ -620,7 +648,7 @@ export function composeStatFacts(seriesList: SeriesData[]): StatFact[] {
       id: `bc-jobs-month-${monthTop.def.id}`,
       kind: "core",
       title: `B.C. ${monthTop.label} jobs, monthly`,
-      body: `B.C. ${monthTop.label} ${monthTop.monthDelta >= 0 ? "gained" : "lost"} ${formatCount(monthTop.monthDelta)} jobs in ${monthLabel(monthTop.point.refPer)}, according to Statistics Canada, leaving ${formatCount(monthTop.jobs)} people in that work. That's a seasonally adjusted monthly change.`,
+      body: sourceClose(`B.C. ${monthTop.label} ${monthTop.monthDelta >= 0 ? "gained" : "lost"} ${formatCount(monthTop.monthDelta)} jobs ${when(monthTop.point.refPer)}, leaving ${formatCount(monthTop.jobs)} people in that work`, "Statistics Canada"),
       point: monthTop.point,
       def: monthTop.def,
     }));
