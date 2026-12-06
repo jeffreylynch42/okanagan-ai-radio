@@ -12,6 +12,7 @@ import {
   monthLabel,
   percentChange,
   rankStatFacts,
+  changeIsSane,
   scaleValue,
   type SeriesData,
   type StatPoint,
@@ -94,12 +95,16 @@ describe("official stats", () => {
     assert.match(kelStarts.body, /182/);
     const kelJobless = facts.find((fact) => fact.id === "kel-unemployment")!;
     assert.match(kelJobless.body, /8 percent in November 2026/);
-    assert.match(kelJobless.body, /9\.6 percent in October/);
+    assert.match(kelJobless.body, /9\.6 percent in the Kelowna area in October 2026/);
+    assert.match(kelJobless.body, /In B\.C\., the rate was 5\.9 percent in November 2026/);
+    assert.match(kelJobless.body, /A year earlier, the Kelowna-area rate was 10\.4 percent, in November 2025/);
+    assert.doesNotMatch(kelJobless.body, /B\.C\. rate was 5\.9 percent, and a year earlier it was 10\.4/);
     assert.match(kelJobless.body, /three-month average/);
     assert.match(kelJobless.body, /Statistics Canada/);
     const gas = facts.find((fact) => fact.id === "gasoline")!;
     assert.equal(gas.kind, "surprise");
-    assert.match(gas.body, /31 percent/);
+    assert.match(gas.body, /31 percent in October 2026 from a year earlier/);
+    assert.match(gas.body, /In B\.C\., gasoline prices were up 28 percent in October 2026 from a year earlier/);
     const retail = facts.find((fact) => fact.id.startsWith("bc-jobs") && /retail/.test(fact.body))!;
     assert.match(retail.body, /317,200/);
     assert.match(retail.body, /24,600/);
@@ -161,6 +166,26 @@ describe("official stats", () => {
       series("kel_starts", [pt("2026-10-01", 129, "2026-11-18T08:30:00-05:00")].map((point) => ({ ...point, statusCode: 8 }))),
     ];
     assert.equal(composeStatFacts(bad).some((fact) => fact.id === "kel-starts"), false);
+  });
+
+  it("keeps a large but consistent year-over-year move and drops a 10x unit error", () => {
+    assert.equal(
+      changeIsSane({ current: 3204, compare: 6197, history: [6197, 5768, 5523, 5471, 5228, 4787, 4442, 4488, 4203, 4302, 4034, 3862, 3204] }),
+      true,
+    );
+    assert.equal(
+      changeIsSane({ current: 261, compare: 199.4, history: [199.4, 189.5, 196.3, 238, 259.3, 273.7, 245.8, 254.6, 252.2, 267.6, 261] }),
+      true,
+    );
+    assert.equal(changeIsSane({ current: 1_369_000, compare: 136_900, history: [132_100, 129_900, 1_369_000] }), false);
+    const broken = fixture.map((item) => {
+      if (item.def.id !== "kel_emp") return item;
+      const points = item.points.map((point) => point.refPer === "2026-11-01" ? { ...point, value: 1369.0 } : point);
+      return { ...item, points };
+    });
+    const facts = composeStatFacts(broken);
+    const kel = facts.find((fact) => fact.id === "kel-employment");
+    assert.equal(kel, undefined);
   });
 
   it("airs stats as an occasional slot and does not repeat the same one right away", () => {
