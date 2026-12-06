@@ -6,15 +6,19 @@ import { Button } from "@/components/ui/button";
 type Callin = {
   id: string;
   name: string;
-  status: "pending" | "approved" | "aired" | "rejected";
+  status: "pending" | "approved" | "aired" | "rejected" | "skipped";
   createdAt: number;
   durationMs: number;
   bytes: number;
+  transcript: string | null;
+  skipReason: string | null;
+  reaction: string | null;
 };
 
 const LABEL: Record<Callin["status"], string> = {
-  pending: "Waiting for you",
-  approved: "Approved, plays at the next host break",
+  pending: "On hold",
+  approved: "Queued, plays at the next host break",
+  skipped: "Auto-skipped",
   aired: "Aired",
   rejected: "Rejected",
 };
@@ -72,16 +76,17 @@ export function AdminCallins() {
     await load();
   }
 
-  const waiting = callins?.filter((item) => item.status === "pending").length ?? 0;
+  const waiting = callins?.filter((item) => item.status === "approved").length ?? 0;
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between">
         <h2 className="font-display text-2xl">Call-ins</h2>
-        <p className="text-xs text-muted-foreground">{waiting ? `${waiting} waiting` : "Nothing waiting"}</p>
+        <p className="text-xs text-muted-foreground">{waiting ? `${waiting} queued` : "Nothing queued"}</p>
       </div>
       <p className="text-sm text-muted-foreground">
-        Listeners record these on the station page. Nothing airs until you approve it. Approved calls play once, in the
-        next host break.
+        Listeners record these on the station page. Each call is transcribed and screened automatically, then plays once
+        at the next host break, followed by a short reaction from the hosts. Calls with bad language, threats, sexual
+        content or personal info are skipped and kept here. Reject or Hold pulls a queued call; Approve overrules a skip.
       </p>
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {callins && callins.length === 0 ? (
@@ -99,9 +104,12 @@ export function AdminCallins() {
                 </p>
               </div>
             </div>
+            {item.transcript ? <p className="text-sm">&ldquo;{item.transcript}&rdquo;</p> : null}
+            {item.skipReason ? <p className="text-xs text-destructive">Skipped: {item.skipReason}</p> : null}
+            {item.reaction ? <p className="text-xs text-muted-foreground">Hosts said: {item.reaction}</p> : null}
             <audio controls preload="none" src={`/api/admin/callins/${item.id}/audio`} className="w-full" />
             <div className="flex flex-wrap gap-2">
-              {item.status === "pending" || item.status === "rejected" ? (
+              {item.status === "pending" || item.status === "rejected" || item.status === "skipped" ? (
                 <Button type="button" size="sm" onClick={() => void act(item.id, "approve")}>
                   Approve
                 </Button>

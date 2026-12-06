@@ -50,6 +50,8 @@ describe("call-in state machine", () => {
     assert.equal(applyAction(entry({ status: "aired" }), "approve", 1)!.status, "approved");
     assert.equal(applyAction(entry({ status: "rejected" }), "approve", 1)!.status, "approved");
     assert.equal(applyAction(entry({ status: "approved" }), "hold", 1)!.status, "pending");
+    assert.equal(applyAction(entry({ status: "skipped" }), "approve", 1)!.status, "approved");
+    assert.equal(applyAction(entry({ status: "skipped" }), "hold", 1), null);
     assert.equal(applyAction(entry({ status: "rejected" }), "reject", 1), null);
   });
 
@@ -89,7 +91,7 @@ describe("call-in limits", () => {
     assert.equal(checkRate({ entries: many, visitor: "fresh", ip: "i1", now }).ok, false);
     assert.equal(checkRate({ entries: many, visitor: "fresh", ip: "other", now }).ok, true);
     const full = Array.from({ length: CALLIN_PENDING_CAP }, (_, i) =>
-      entry({ id: `${i}`.padStart(36, "0"), visitor: `x${i}`, ip: `y${i}`, createdAt: now - 5 * HOUR }),
+      entry({ id: `${i}`.padStart(36, "0"), status: "approved", visitor: `x${i}`, ip: `y${i}`, createdAt: now - 5 * HOUR }),
     );
     const verdict = checkRate({ entries: full, visitor: "fresh", ip: "other", now });
     assert.equal(verdict.ok, false);
@@ -101,11 +103,12 @@ describe("call-in limits", () => {
     const list = [
       entry({ id: "1".repeat(36), status: "aired", airedAt: old }),
       entry({ id: "2".repeat(36), status: "rejected", createdAt: old, reviewedAt: old }),
-      entry({ id: "3".repeat(36), status: "pending", createdAt: old }),
+      entry({ id: "3".repeat(36), status: "approved", createdAt: old }),
       entry({ id: "4".repeat(36), status: "aired", airedAt: now2 - HOUR }),
+      entry({ id: "5".repeat(36), status: "skipped", createdAt: old, reviewedAt: old }),
     ];
     const { keep, drop } = splitExpired(list, now2);
-    assert.deepEqual(drop.map((item) => item.id[0]), ["1", "2"]);
+    assert.deepEqual(drop.map((item) => item.id[0]), ["1", "2", "5"]);
     assert.deepEqual(keep.map((item) => item.id[0]), ["3", "4"]);
   });
 });

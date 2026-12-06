@@ -20,6 +20,7 @@ import {
   type CallinAction,
   type CallinEntry,
 } from "@/lib/callin-model";
+import { analyzeCallin, type Analyzer } from "@/lib/callin-screen";
 import { ffmpegBin } from "@/lib/ffmpeg";
 import { libraryRoot } from "@/lib/library";
 
@@ -140,6 +141,31 @@ async function convertToMp3(input: string, demuxer: string, output: string) {
 
 export class CallinError extends Error {}
 
+// Transcription and the safety screen. Swapped out in tests so they never touch the network.
+let analyzer: Analyzer = analyzeCallin;
+export function setCallinAnalyzer(next: Analyzer | null) {
+  analyzer = next ?? analyzeCallin;
+}
+
+/** Convert, level, transcribe and screen an upload without storing it. For the admin preview. */
+export async function inspectUpload(bytes: Buffer) {
+  const kind = sniffAudio(bytes);
+  if (!kind) throw new CallinError("That recording's format isn't supported.");
+  const dir = callinDir();
+  await mkdir(dir, { recursive: true });
+  const id = randomUUID();
+  const raw = path.join(dir, `${id}.preview.${kind.ext}`);
+  const temp = path.join(dir, `${id}.preview.mp3`);
+  try {
+    await writeFile(raw, bytes);
+    await convertToMp3(raw, kind.demuxer, temp);
+    return await analyzer(temp);
+  } finally {
+    await rm(raw, { force: true });
+    await rm(temp, { force: true });
+  }
+}
+
 export type SubmitResult =
   | { ok: true; entry: CallinEntry }
   | { ok: false; status: number; error: string; retryAfterSec?: number };
@@ -178,6 +204,9 @@ export async function submitCallin(input: {
     if (durationMs < MIN_CALLIN_MS + CALLIN_LEAD_MS) {
       throw new CallinError("That was too short. Say a little more.");
     }
+    // Nobody approves calls by hand. What the caller said decides: clean calls queue for the next
+    // host break, anything else is kept for the admin but marked skipped.
+    const analysis = await analyzer(temp);
     await rename(temp, target);
     const bytes = (await stat(target)).size;
     return await lock(async () => {
@@ -192,12 +221,14 @@ export async function submitCallin(input: {
       const entry: CallinEntry = {
         id,
         name: cleanCallerName(input.name),
-        status: "pending",
+        status: analysis.verdict.ok ? "approved" : "skipped",
         createdAt: at,
         durationMs,
         bytes,
         visitor,
         ip,
+        transcript: analysis.transcript,
+        ...(analysis.verdict.ok ? { approvedAt: at } : { reviewedAt: at, skipReason: analysis.verdict.reason }),
       };
       await writeIndex([...keep, entry]);
       return { ok: true as const, entry };
@@ -258,12 +289,12 @@ export async function nextApprovedCallin() {
   return pickNextApproved(usable);
 }
 
-export async function markCallinAired(id: string) {
+export async function markCallinAired(id: string, reaction?: string) {
   return lock(async () => {
     const all = await readIndex();
     const index = all.findIndex((entry) => entry.id === id);
     if (index < 0) return false;
-    const next = markAired(all[index]!, Date.now());
+    const next = markAired(all[index]!, Date.now(), reaction);
     if (!next) return false;
     all[index] = next;
     await writeIndex(all);

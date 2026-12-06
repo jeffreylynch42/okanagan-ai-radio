@@ -35,5 +35,5 @@ export async function POST(request: NextRequest) {
       result.retryAfterSec ? { "Retry-After": String(result.retryAfterSec) } : undefined,
     );
   }
-  return reply({ ok: true, id: result.entry.id }, 201);
+  return reply({ ok: true, id: result.entry.id, onAir: result.entry.status === "approved" }, 201);
 }

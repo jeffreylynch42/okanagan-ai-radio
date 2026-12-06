@@ -24,7 +24,7 @@ function extFor(type: string) {
 }
 
 /**
- * "Call the station": record up to 30 seconds, listen back, send for approval.
+ * "Call the station": record up to 30 seconds, listen back, send. Clean calls go on the air at the next host break.
  * `onRecordingChange(true)` is the page's cue to silence its own radio so the
  * microphone does not pick it up; it is called with `false` the moment the mic closes.
  */
@@ -36,6 +36,7 @@ export function CallIn({
   onRecordingChange: (recording: boolean) => void;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
+  const [onAir, setOnAir] = useState(true);
   const [left, setLeft] = useState(MAX_SECONDS);
   const [name, setName] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -180,13 +181,14 @@ export function CallIn({
     body.set("name", name.trim());
     try {
       const response = await fetch("/api/callin", { method: "POST", body });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; onAir?: boolean };
       if (!response.ok) {
         setPhase("recorded");
         setMessage(payload.error || "That didn't go through. Your recording is still here, so try Send again.");
         return;
       }
       clearTake();
+      setOnAir(payload.onAir !== false);
       setPhase("sent");
     } catch {
       setPhase("recorded");
@@ -252,7 +254,9 @@ export function CallIn({
       {phase === "sent" ? (
         <div className="space-y-3">
           <p className="text-sm text-primary" role="status">
-            Thanks for calling! Your message is in. If it&apos;s approved, the host will play it on the air.
+            {onAir
+              ? "Thanks for calling! You're in line. The hosts will play your message at the next break and have a word about it."
+              : "Thanks for calling! We weren't able to put that one on the air."}
           </p>
           <Button type="button" variant="outline" onClick={() => setPhase("idle")}>
             Call again

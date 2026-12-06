@@ -3,7 +3,9 @@ import { classifyLanguage } from "@/lib/review";
 // Pure call-in rules: state machine, limits, name cleaning, audio sniffing, host lines.
 // Nothing here touches the disk, so it is all unit tested.
 
-export type CallinStatus = "pending" | "approved" | "aired" | "rejected";
+// New calls go straight to "approved" (queued for the next host break) or, when the automatic
+// screen fails, "skipped". "pending" only exists now as the admin's "hold".
+export type CallinStatus = "pending" | "approved" | "aired" | "rejected" | "skipped";
 export type CallinAction = "approve" | "reject" | "hold";
 
 export type CallinEntry = {
@@ -19,6 +21,12 @@ export type CallinEntry = {
   reviewedAt?: number;
   approvedAt?: number;
   airedAt?: number;
+  /** What the caller said, from the transcription step. */
+  transcript?: string;
+  /** Why the automatic screen skipped it. Only on skipped calls. */
+  skipReason?: string;
+  /** The host reaction that aired after it. */
+  reaction?: string;
 };
 
 export const MAX_CALLIN_BYTES = 2 * 1024 * 1024;
@@ -30,7 +38,8 @@ export const MIN_CALLIN_MS = 1000;
 export const CALLIN_LEAD_MS = 350;
 export const CALLIN_PER_VISITOR_PER_HOUR = 3;
 export const CALLIN_PER_IP_PER_HOUR = 10;
-export const CALLIN_PENDING_CAP = 25;
+/** Calls waiting for a host break (queued or held). Past this the line says it is full. */
+export const CALLIN_PENDING_CAP = 12;
 export const CALLIN_KEEP_DAYS = 14;
 export const CALLIN_MAX_ENTRIES = 200;
 const HOUR_MS = 3600_000;
@@ -60,6 +69,8 @@ const TRANSITIONS: Record<CallinStatus, Partial<Record<CallinAction, CallinStatu
   // Approving an aired call-in again is the admin's explicit "play it once more".
   aired: { approve: "approved", reject: "rejected" },
   rejected: { approve: "approved", hold: "pending" },
+  // The admin can overrule the automatic screen.
+  skipped: { approve: "approved", reject: "rejected" },
 };
 
 export function applyAction(entry: CallinEntry, action: CallinAction, now: number): CallinEntry | null {
@@ -70,9 +81,9 @@ export function applyAction(entry: CallinEntry, action: CallinAction, now: numbe
   return next;
 }
 
-export function markAired(entry: CallinEntry, now: number): CallinEntry | null {
+export function markAired(entry: CallinEntry, now: number, reaction?: string): CallinEntry | null {
   if (entry.status !== "approved") return null;
-  return { ...entry, status: "aired", airedAt: now };
+  return { ...entry, status: "aired", airedAt: now, ...(reaction ? { reaction } : {}) };
 }
 
 /** Oldest approval goes first. */
@@ -109,7 +120,7 @@ export function checkRate(input: {
   if (sameIp.length >= CALLIN_PER_IP_PER_HOUR) {
     return { ok: false, status: 429, error: "The call-in line is busy. Try again in a bit.", retryAfterSec: 600 };
   }
-  const pending = input.entries.filter((entry) => entry.status === "pending").length;
+  const pending = input.entries.filter((entry) => entry.status === "pending" || entry.status === "approved").length;
   if (pending >= CALLIN_PENDING_CAP) {
     return { ok: false, status: 503, error: "The call-in line is full right now. Try again later.", retryAfterSec: 900 };
   }
@@ -122,11 +133,12 @@ export function splitExpired(entries: CallinEntry[], now: number) {
   const keep: CallinEntry[] = [];
   const drop: CallinEntry[] = [];
   for (const entry of entries) {
-    const old = (entry.status === "aired" || entry.status === "rejected") && (entry.reviewedAt ?? entry.airedAt ?? entry.createdAt) < cutoff;
+    const old = (entry.status === "aired" || entry.status === "rejected" || entry.status === "skipped") &&
+      (entry.reviewedAt ?? entry.airedAt ?? entry.createdAt) < cutoff;
     (old ? drop : keep).push(entry);
   }
   while (keep.length > CALLIN_MAX_ENTRIES) {
-    const index = keep.findIndex((entry) => entry.status === "aired" || entry.status === "rejected");
+    const index = keep.findIndex((entry) => entry.status === "aired" || entry.status === "rejected" || entry.status === "skipped");
     if (index < 0) break;
     drop.push(...keep.splice(index, 1));
   }
@@ -214,5 +226,8 @@ export function publicCallin(entry: CallinEntry) {
     bytes: entry.bytes,
     reviewedAt: entry.reviewedAt ?? null,
     airedAt: entry.airedAt ?? null,
+    transcript: entry.transcript ?? null,
+    skipReason: entry.skipReason ?? null,
+    reaction: entry.reaction ?? null,
   };
 }

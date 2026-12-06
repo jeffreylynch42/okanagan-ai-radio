@@ -28,7 +28,7 @@ import {
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
-import { banterMentionsHost, banterScript, writeBanter, type Speaker, type Turn } from "@/lib/banter";
+import { banterMentionsHost, banterScript, writeBanter, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
@@ -107,6 +107,9 @@ type ListenerRequest = {
   createdAt: number;
   status: "queued" | "on-air" | "played";
 };
+
+// Longest the hosts get to write and record a reaction before the plain thank-you airs instead.
+const CALLIN_REACTION_BUDGET_MS = 16_000;
 
 class Station {
   private segments: Segment[] = [];
@@ -482,8 +485,44 @@ class Station {
     return (this.scheduledUntil() || now) + SKIPPED_TALK_MS > now;
   }
 
-  // Host intro, the caller's message, a host thank-you: three ordinary segments on the shared
-  // timeline, so every listener hears them together and each one starts on its own clip.
+  // The hosts' answer to what the caller said: two or three short lines in the two voices, written
+  // from the transcript by the banter writer and checked by the same guard. Null when there is no
+  // transcript, the writer or the voices fail, or it takes too long; the plain thank-you airs then.
+  async callinReaction(input: { transcript?: string; name: string }) {
+    const transcript = input.transcript?.trim();
+    if (!transcript) return null;
+    const config = loadConfig();
+    const work = (async () => {
+      const written = await writeCallinReaction({
+        transcript,
+        callerName: input.name,
+        clock: spokenClock(new Date(), config.timezone),
+        opener: this.duoCount % 2 === 0 ? "host" : "cohost",
+      });
+      if (!written.ok) {
+        console.log(`[radio] call-in reaction fell back to thanks (${written.reason})`);
+        return null;
+      }
+      const audio = await synthesizeDialogue(written.turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+      if (!audio) return null;
+      this.duoCount += 1;
+      this.lastEngine = audio.engine;
+      return {
+        script: banterScript(written.turns, config.hostName, config.cohostName),
+        turns: written.turns,
+        audioUrl: audio.url as string | null,
+        durationMs: audio.durationMs,
+      };
+    })().catch((error: unknown) => {
+      console.error("[radio] call-in reaction failed", error);
+      return null;
+    });
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), CALLIN_REACTION_BUDGET_MS));
+    return Promise.race([work, timeout]);
+  }
+
+  // Host intro, the caller's message, the hosts' reaction (or a plain thank-you): ordinary segments
+  // on the shared timeline, so every listener hears them together and each one starts on its own clip.
   private async airCallin(callin: CallinEntry, start: number) {
     const file = callinFile(callin.id);
     if (!file || !existsSync(file)) return;
@@ -506,7 +545,11 @@ class Station {
       };
     };
     try {
-      const intro = await talk(callinIntro(callin.name, callin.id), start);
+      // The intro and the reaction are prepared together; the reaction is timed after the recording.
+      const [intro, reaction] = await Promise.all([
+        talk(callinIntro(callin.name, callin.id), start),
+        this.callinReaction(callin),
+      ]);
       const message: Segment = {
         id: randomUUID(),
         kind: "talk",
@@ -520,10 +563,25 @@ class Station {
         stories: [],
         request: null,
       };
-      const thanks = await talk(callinThanks(callin.name, callin.id, hostName), message.startTime + message.durationMs);
-      this.segments.push(intro, message, thanks);
-      await markCallinAired(callin.id);
-      console.log(`[radio] call-in ${callin.id} (${Math.round(callin.durationMs / 1000)}s)`);
+      const afterAt = message.startTime + message.durationMs;
+      const after: Segment = reaction
+        ? {
+            id: randomUUID(),
+            kind: "talk",
+            topic: "callin",
+            title: label,
+            script: reaction.script,
+            audioUrl: reaction.audioUrl,
+            startTime: afterAt,
+            durationMs: reaction.durationMs,
+            track: null,
+            stories: [],
+            request: null,
+          }
+        : await talk(callinThanks(callin.name, callin.id, hostName), afterAt);
+      this.segments.push(intro, message, after);
+      await markCallinAired(callin.id, reaction?.script);
+      console.log(`[radio] call-in ${callin.id} (${Math.round(callin.durationMs / 1000)}s, ${reaction ? "reaction" : "thanks"})`);
     } catch (error) {
       console.error("[radio] call-in failed", error);
       this.segments.push(this.rememberSong(this.fallbackChoice(), start));

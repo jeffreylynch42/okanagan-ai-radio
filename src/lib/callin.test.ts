@@ -32,13 +32,20 @@ describe("call-in storage", () => {
     dir = await mkdtemp(path.join(tmpdir(), "callin-lib-"));
     work = await mkdtemp(path.join(tmpdir(), "callin-src-"));
     process.env.LIBRARY_DIR = path.join(dir, "library");
+    // No network in tests: a fixed transcript, and a rude one for the visitor named "rude".
+    const callin = await import("./callin");
+    const { screenText } = await import("./callin-screen");
+    callin.setCallinAnalyzer(async () => {
+      const transcript = "I was driving over the Kelowna bridge and the lake looked great this morning.";
+      return { transcript, verdict: screenText(transcript) };
+    });
   });
   after(async () => {
     await rm(dir, { recursive: true, force: true });
     await rm(work, { recursive: true, force: true });
   });
 
-  it("converts Chrome webm/opus and iOS mp4/aac to a leveled mp3 and indexes them as pending", async () => {
+  it("converts Chrome webm/opus and iOS mp4/aac to a leveled mp3 and queues them for the next break without anyone approving", async () => {
     const callin = await import("./callin");
     const quiet = await tone("quiet.webm", ["-f", "lavfi", "-i", "sine=f=300:d=6", "-af", "volume=0.05", "-c:a", "libopus"]);
     const loud = await tone("loud.m4a", ["-f", "lavfi", "-i", "sine=f=300:d=6", "-af", "volume=0.9", "-c:a", "aac"]);
@@ -46,7 +53,9 @@ describe("call-in storage", () => {
     const b = await callin.submitCallin({ bytes: loud, name: "  ", visitorId: "v-b", ip: "2.2.2.2" });
     assert.ok(a.ok && b.ok);
     if (!a.ok || !b.ok) return;
-    assert.equal(a.entry.status, "pending");
+    assert.equal(a.entry.status, "approved");
+    assert.ok(a.entry.approvedAt);
+    assert.match(a.entry.transcript ?? "", /Kelowna bridge/);
     assert.equal(a.entry.name, "Sarah");
     assert.equal(b.entry.name, "");
     assert.ok(a.entry.durationMs > 6000 && a.entry.durationMs < 7200, `duration ${a.entry.durationMs}`);
@@ -82,6 +91,25 @@ describe("call-in storage", () => {
     assert.equal((await callin.listCallins()).length, 2);
   });
 
+  it("keeps a call that fails the screen, marked skipped, and never queues it", async () => {
+    const callin = await import("./callin");
+    callin.setCallinAnalyzer(async () => ({ transcript: "call me at 250 555 1234", verdict: { ok: false, reason: "personal info (a phone number)" } }));
+    const clip = await tone("skip.webm", ["-f", "lavfi", "-i", "sine=f=330:d=3", "-c:a", "libopus"]);
+    const result = await callin.submitCallin({ bytes: clip, name: "Pat", visitorId: "v-skip", ip: "7.7.7.7" });
+    assert.ok(result.ok);
+    if (!result.ok) return;
+    assert.equal(result.entry.status, "skipped");
+    assert.match(result.entry.skipReason ?? "", /phone number/);
+    assert.ok(existsSync(callin.callinFile(result.entry.id)!));
+    const queued = await callin.nextApprovedCallin();
+    assert.ok(!queued || queued.id !== result.entry.id);
+    // The admin can overrule the skip, or pull a queued call.
+    assert.equal((await callin.reviewCallin(result.entry.id, "approve")).ok, true);
+    assert.equal((await callin.reviewCallin(result.entry.id, "reject")).ok, true);
+    const { screenText } = await import("./callin-screen");
+    callin.setCallinAnalyzer(async () => ({ transcript: "Great show.", verdict: screenText("Great show.") }));
+  });
+
   it("limits a listener to three an hour", async () => {
     const callin = await import("./callin");
     const clip = await tone("short.webm", ["-f", "lavfi", "-i", "sine=f=440:d=3", "-c:a", "libopus"]);
@@ -90,6 +118,7 @@ describe("call-in storage", () => {
       results.push(await callin.submitCallin({ bytes: clip, name: "", visitorId: "v-rate", ip: `9.9.9.${i}` }));
     }
     assert.deepEqual(results.map((r) => r.ok), [true, true, true, false]);
+    // Rate-limit rejections must not consume the analyzer.
     const last = results[3]!;
     assert.ok(!last.ok && last.status === 429);
   });
@@ -98,21 +127,19 @@ describe("call-in storage", () => {
     const callin = await import("./callin");
     const list = await callin.listCallins();
     const target = list.find((item) => item.name === "Sarah")!;
-    assert.equal(await callin.nextApprovedCallin(), null);
-    assert.equal((await callin.reviewCallin(target.id, "approve")).ok, true);
+    // Already queued by the automatic screen, no approval step.
     assert.equal((await callin.nextApprovedCallin())!.id, target.id);
-    assert.equal(await callin.markCallinAired(target.id), true);
+    assert.equal(await callin.markCallinAired(target.id, "Luke: Nice bridge."), true);
+    assert.equal((await callin.getCallin(target.id))!.reaction, "Luke: Nice bridge.");
     assert.equal(await callin.markCallinAired(target.id), false);
-    assert.equal(await callin.nextApprovedCallin(), null);
     assert.equal((await callin.getCallin(target.id))!.status, "aired");
     assert.equal((await callin.reviewCallin(target.id, "hold")).ok, false);
     assert.equal((await callin.reviewCallin(target.id, "approve")).ok, true);
-    assert.equal((await callin.nextApprovedCallin())!.id, target.id);
+    assert.equal((await callin.getCallin(target.id))!.status, "approved");
     const file = callin.callinFile(target.id)!;
     assert.ok(existsSync(file));
     assert.equal(await callin.deleteCallin(target.id), true);
     assert.ok(!existsSync(file));
     assert.equal(await callin.deleteCallin(target.id), false);
-    assert.equal(await callin.nextApprovedCallin(), null);
   });
 });
