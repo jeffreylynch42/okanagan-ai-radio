@@ -36,7 +36,7 @@ function opener(phraseIndex: number, now: Date, timeZone: string, hostName: stri
   const clock = spokenClock(now, timeZone);
   const named = [
     ...hostCreditPhrases(hostName),
-    `${clock} in Kelowna. ${hostName} here on ${ON_AIR_NAME}.`,
+    `${hostName} here on ${ON_AIR_NAME}. ${clock} in Kelowna.`,
   ];
   const plain = [
     `${ON_AIR_NAME}.`,

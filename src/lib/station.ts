@@ -390,17 +390,18 @@ class Station {
         this.segments.push(this.rememberSong(slot.choice, base));
         return;
       }
-      const script =
-        slot.choice.origin === "library" ? writeLibraryIntro(slot.choice) : writeFallbackIntro(slot.choice);
+      const script = this.composeIntroScript(slot.choice);
       const introMs = estimateSpeechMs(script);
       const songStart = base + introMs;
       if (songStart <= now) {
         // The intro already went by unheard. The song may still be airing.
+        // Do not consume a host credit for a break nobody heard.
         this.segments.push(this.skippedSegment("intro", `Introducing ${slot.choice.title}`, base, introMs));
         this.segments.push(this.rememberSong(slot.choice, songStart));
         return;
       }
-      const intro = await this.introSegment(slot.choice, Math.max(base, now));
+      const intro = await this.introSegment(slot.choice, Math.max(base, now), script);
+      this.noteHostScript(script);
       this.segments.push(intro);
       this.segments.push(this.rememberSong(slot.choice, intro.startTime + intro.durationMs));
       console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
@@ -599,11 +600,23 @@ class Station {
     };
   }
 
-  private async introSegment(choice: Choice, startTime: number): Promise<Segment> {
-    const script =
-      choice.origin === "library"
-        ? writeLibraryIntro(choice)
-        : writeFallbackIntro(choice);
+  private composeIntroScript(choice: Choice) {
+    const credit = {
+      hostName: loadConfig().hostName,
+      mentionHost: shouldMentionHost(this.lastHostMentioned),
+      hostPhraseIndex: this.hostPhraseIndex,
+    };
+    return choice.origin === "library"
+      ? writeLibraryIntro(choice, credit)
+      : writeFallbackIntro(choice, credit);
+  }
+
+  private noteHostScript(script: string) {
+    this.hostPhraseIndex += 1;
+    this.lastHostMentioned = mentionsHost(script, loadConfig().hostName);
+  }
+
+  private async introSegment(choice: Choice, startTime: number, script: string): Promise<Segment> {
     const spoken = await this.speak(script);
     return {
       id: randomUUID(),
@@ -676,7 +689,7 @@ class Station {
       active = "update";
       ctx.request = undefined;
     }
-    ctx.mentionHost = shouldMentionHost(this.lastHostMentioned, active);
+    ctx.mentionHost = shouldMentionHost(this.lastHostMentioned);
     ctx.hostPhraseIndex = this.hostPhraseIndex;
     this.hostPhraseIndex += 1;
     let draft: string;

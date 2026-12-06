@@ -194,16 +194,10 @@ describe("firstSentence", () => {
 });
 
 describe("host credits", () => {
-  it("uses the DJ name on some IDs and skip it when the last break already named him", () => {
+  it("uses the DJ name on the first break and then about every other one", () => {
     assert.equal(HOST_NAME, "Lakeshore Luke");
-    assert.equal(shouldMentionHost(false, "id"), true);
-    assert.equal(shouldMentionHost(false, "update"), true);
-    assert.equal(shouldMentionHost(false, "banter"), true);
-    assert.equal(shouldMentionHost(false, "weather"), true);
-    assert.equal(shouldMentionHost(true, "id"), false);
-    assert.equal(shouldMentionHost(false, "news"), false);
-    assert.equal(shouldMentionHost(false, "events"), false);
-    assert.equal(shouldMentionHost(false, "request"), false);
+    assert.equal(shouldMentionHost(false), true);
+    assert.equal(shouldMentionHost(true), false);
 
     const unnamed = writeIdScript(ctx);
     assert.match(unnamed, /You're locked in to Okanagan Radio/);
@@ -221,14 +215,41 @@ describe("host credits", () => {
     const opens = [0, 1, 2].map((hostPhraseIndex) => stationOpen({ hostName: HOST_NAME, mentionHost: true, hostPhraseIndex }));
     assert.equal(new Set(opens).size, 3);
     assert.ok(opens.every((line) => mentionsHost(line, HOST_NAME)));
+    assert.ok(opens.every((line) => /^(Lakeshore Luke|You're locked in|This is Lakeshore Luke)/.test(line)));
     assert.equal(stationOpen({ hostName: HOST_NAME }), "You're locked in to Okanagan Radio.");
   });
 
-  it("keeps song intros and unnamed weather breaks free of the DJ name", () => {
-    const intro = writeLibraryIntro({ title: "Lake Light", description: "A slow one about Knox Mountain after dark." });
-    assert.equal(mentionsHost(intro, HOST_NAME), false);
+  it("puts the DJ name in song intros, starting with a full sentence, about every other break", () => {
+    const track = { title: "Hands on the Roof", description: "A working day on a Kelowna rooftop." };
+    const unnamed = writeLibraryIntro(track);
+    assert.equal(mentionsHost(unnamed, HOST_NAME), false);
+    assert.match(unnamed, /^You're locked in to Okanagan Radio\. Up next: Hands on the Roof/);
+    assert.doesNotMatch(unnamed, /^Hands on the Roof/);
+
+    const first = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 0 });
+    assert.equal(first, "Lakeshore Luke here on Okanagan Radio. Up next: Hands on the Roof. A working day on a Kelowna rooftop.");
+    const second = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 1 });
+    assert.equal(second, "You're locked in to Okanagan Radio, I'm Lakeshore Luke. Here's Hands on the Roof. A working day on a Kelowna rooftop.");
+    const third = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost: true, hostPhraseIndex: 2 });
+    assert.equal(third, "This is Lakeshore Luke. Coming up, Hands on the Roof. A working day on a Kelowna rooftop.");
+    for (const line of [first, second, third]) {
+      assert.doesNotMatch(line, /^Hands on the Roof/);
+      assert.equal(mentionsHost(line, HOST_NAME), true);
+    }
+
+    let lastMentioned = false;
+    const heard: boolean[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const mentionHost = shouldMentionHost(lastMentioned);
+      const script = writeLibraryIntro(track, { hostName: HOST_NAME, mentionHost, hostPhraseIndex: i });
+      const named = mentionsHost(script, HOST_NAME);
+      heard.push(named);
+      lastMentioned = named;
+    }
+    assert.deepEqual(heard, [true, false, true, false]);
+    assert.equal(heard[0] || heard[1], true);
+
     assert.equal(mentionsHost(writeWeatherScript(ctx), HOST_NAME), false);
-    assert.equal(mentionsHost(writeBanterScript({ ...ctx, banterTheme: "season" }), HOST_NAME), false);
     const weather = writeWeatherScript({ ...ctx, mentionHost: true, hostPhraseIndex: 0 });
     assert.match(weather, /Lakeshore Luke here on Okanagan Radio/);
   });

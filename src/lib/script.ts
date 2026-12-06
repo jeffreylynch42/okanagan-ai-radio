@@ -58,11 +58,15 @@ export function stationLockIn() {
   return `You're locked in to ${ON_AIR_NAME}.`;
 }
 
-const HOST_CREDIT_TOPICS = new Set(["id", "update", "banter", "weather"]);
+export type HostCredit = Pick<ScriptContext, "hostName"> & {
+  mentionHost?: boolean;
+  hostPhraseIndex?: number;
+};
 
-export function shouldMentionHost(lastMentioned: boolean, topic: string) {
-  if (lastMentioned) return false;
-  return HOST_CREDIT_TOPICS.has(topic);
+// About every other spoken host break, including song intros. The first break
+// after a process start has lastMentioned=false, so the name is used immediately.
+export function shouldMentionHost(lastMentioned: boolean) {
+  return !lastMentioned;
 }
 
 export function mentionsHost(text: string, hostName: string) {
@@ -74,15 +78,24 @@ export function mentionsHost(text: string, hostName: string) {
 export function hostCreditPhrases(hostName: string) {
   return [
     `${hostName} here on ${ON_AIR_NAME}.`,
-    `${stationLockIn()} I'm ${hostName}.`,
+    `${stationLockIn().replace(/\.$/, "")}, I'm ${hostName}.`,
     `This is ${hostName} on ${ON_AIR_NAME}.`,
   ];
 }
 
-export function stationOpen(ctx: Pick<ScriptContext, "hostName"> & { mentionHost?: boolean; hostPhraseIndex?: number }) {
+export function stationOpen(ctx: HostCredit) {
   if (!ctx.mentionHost) return stationLockIn();
   const phrases = hostCreditPhrases(ctx.hostName);
   return phrases[(ctx.hostPhraseIndex ?? 0) % phrases.length]!;
+}
+
+export function namedSongIntro(hostName: string, title: string, phraseIndex = 0) {
+  const phrases = [
+    `${hostName} here on ${ON_AIR_NAME}. Up next: ${title}.`,
+    `${stationLockIn().replace(/\.$/, "")}, I'm ${hostName}. Here's ${title}.`,
+    `This is ${hostName}. Coming up, ${title}.`,
+  ];
+  return phrases[phraseIndex % phrases.length]!;
 }
 
 // Phrases that sound like generated filler. Templates avoid them; LLM rewrites that add them are dropped.
@@ -235,15 +248,20 @@ function relatedWeatherFact(ctx: ScriptContext, query: string): string | null {
   return `It's ${spokenConditions(weather.summary)} in ${ctx.city}, ${tempPhrase(weather.tempC)}, feeling like ${tempPhrase(weather.feelsC)}.`;
 }
 
-export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">) {
+export function writeLibraryIntro(track: Pick<SongIntro, "title" | "description">, credit?: HostCredit) {
   const title = spoken(track.title);
   const hook = firstSentence(cleanDescription(track.description));
-  if (hook) return `${stationLockIn()} Up next: ${title}. ${hook}`;
-  return `${stationLockIn()} Up next: ${title}.`;
+  const hookPart = hook ? ` ${hook}` : "";
+  const lead = credit?.mentionHost
+    ? namedSongIntro(credit.hostName, title, credit.hostPhraseIndex ?? 0)
+    : `${stationLockIn()} Up next: ${title}.`;
+  return `${lead}${hookPart}`.replace(/\s+/g, " ").trim();
 }
 
-export function writeFallbackIntro(track: { title: string; artist: string }) {
-  return `The library is empty, so here's a royalty-free track instead. This is ${spoken(track.title)} by ${spoken(track.artist)}.`;
+export function writeFallbackIntro(track: { title: string; artist: string }, credit?: HostCredit) {
+  const body = `The library is empty, so here's a royalty-free track instead. This is ${spoken(track.title)} by ${spoken(track.artist)}.`;
+  if (!credit?.mentionHost) return body;
+  return `${stationOpen(credit)} ${body}`;
 }
 
 export function writeIdScript(ctx: ScriptContext) {
