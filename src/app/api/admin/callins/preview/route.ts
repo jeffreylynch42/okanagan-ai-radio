@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     if (!analysis.verdict.ok) {
       return NextResponse.json({ ok: false, transcript: analysis.transcript, skipReason: analysis.verdict.reason });
     }
-    const reaction = await getStation().callinReaction({ transcript: analysis.transcript, name });
+    const reaction = await getStation().callinReaction({ transcript: analysis.transcript, name }, { commit: false });
     return NextResponse.json({
       ok: true,
       transcript: analysis.transcript,

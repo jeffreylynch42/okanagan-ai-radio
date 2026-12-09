@@ -30,6 +30,7 @@ import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
 import { breakProblems, composeStoryText } from "@/lib/desk";
 import { longerNewsSource, storyDetailSentences } from "@/lib/news-detail";
+import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagline";
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
 import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
@@ -129,6 +130,8 @@ class Station {
   private jingleIndex = 0;
   private fallbackIndex = 0;
   private aired: AiredLog = loadAired();
+  // When Jamie last said her tagline on air (persisted in jamie-tagline.json).
+  private taglineLastSaid: number | null = loadTaglineLastSaid();
   private requests: ListenerRequest[] = [];
   private recent: ListenerRequest[] = [];
   private hits = new Map<string, number[]>();
@@ -502,7 +505,7 @@ class Station {
   // The hosts' answer to what the caller said: two or three short lines in the two voices, written
   // from the transcript by the banter writer and checked by the same guard. Null when there is no
   // transcript, the writer or the voices fail, or it takes too long; the plain thank-you airs then.
-  async callinReaction(input: { transcript?: string; name: string }) {
+  async callinReaction(input: { transcript?: string; name: string }, options: { at?: number; commit?: boolean } = {}) {
     const transcript = input.transcript?.trim();
     if (!transcript) return null;
     const config = loadConfig();
@@ -517,10 +520,13 @@ class Station {
         console.log(`[radio] call-in reaction fell back to thanks (${written.reason})`);
         return null;
       }
-      // Jamie opens every segment she is in with her own line (added after the guard).
-      const turns = withCohostOpener(written.turns);
+      // Jamie's tagline only when it is due (at most about once an hour); otherwise no opener.
+      const at = options.at ?? Date.now();
+      const tagline = taglineDue(this.taglineLastSaid, at, loadConfig().timezone);
+      const turns = withCohostOpener(written.turns, tagline);
       const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
       if (!audio) return null;
+      if (tagline && options.commit !== false) this.recordTagline(at);
       this.duoCount += 1;
       this.lastEngine = audio.engine;
       return {
@@ -564,7 +570,7 @@ class Station {
       // The intro and the reaction are prepared together; the reaction is timed after the recording.
       const [intro, reaction] = await Promise.all([
         talk(callinIntro(callin.name, callin.id), start),
-        this.callinReaction(callin),
+        this.callinReaction(callin, { at: start }),
       ]);
       const message: Segment = {
         id: randomUUID(),
@@ -746,9 +752,11 @@ class Station {
     const config = loadConfig();
     const role: VoiceRole =
       config.banterEnabled && !mentionsHost(script, config.hostName) && this.introCount++ % 2 === 1 ? "cohost" : "host";
-    // A solo intro read by Jamie opens with her line too.
-    const spokenText = role === "cohost" ? withCohostOpenerText(script) : script;
+    // A solo intro read by Jamie carries her tagline only when it is due.
+    const tagline = role === "cohost" && taglineDue(this.taglineLastSaid, startTime, config.timezone);
+    const spokenText = role === "cohost" ? withCohostOpenerText(script, tagline) : script;
     const spoken = await this.speak(spokenText, role);
+    if (tagline && spoken.audioUrl) this.recordTagline(startTime);
     return {
       id: randomUUID(),
       kind: "talk",
@@ -892,7 +900,7 @@ class Station {
       this.updateCount += 1;
       if (wantDuo) {
         const parts = newsBreakParts(draft, updateStories);
-        const made = parts ? await this.duoBreak(parts, updateCategory, ctx.now) : null;
+        const made = parts ? await this.duoBreak(parts, updateCategory, ctx.now, undefined, { at: startTime }) : null;
         if (made && !("reason" in made)) duo = made;
       }
     }
@@ -946,7 +954,7 @@ class Station {
   // its credit), then at most two short reactions that each add a fact from the same source.
   // Null when the source has nothing more to add, a reaction fails the guard, the story is not
   // first, or a voice fails; the caller then airs a clean single-host read.
-  private async duoBreak(parts: NewsBreakParts, category: string, now: Date, trace?: { raw: string; problems: string[] }[]) {
+  private async duoBreak(parts: NewsBreakParts, category: string, now: Date, trace?: { raw: string; problems: string[] }[], options: { at?: number; commitTagline?: boolean } = {}) {
     const config = loadConfig();
     const clock = spokenClock(now, config.timezone);
     const reactions = await writeNewsReactions(parts, { category, clock, lastSongTitle: this.aired.lastSongTitle }, trace);
@@ -954,7 +962,10 @@ class Station {
       console.log(`[radio] news break stays a clean read (${reactions.reason})`);
       return { reason: reactions.reason } as const;
     }
-    const turns = withCohostOpener<Turn>([{ speaker: "cohost", text: parts.read }, ...reactions.turns]);
+    // The tagline, if due, comes first; then Jamie reads the story.
+    const at = options.at ?? Date.now();
+    const tagline = taglineDue(this.taglineLastSaid, at, config.timezone);
+    const turns = withCohostOpener<Turn>([{ speaker: "cohost", text: parts.read }, ...reactions.turns], tagline);
     const structure = newsStructureProblems(turns, parts);
     if (structure.length) {
       console.log(`[radio] news break stays a clean read (${structure.join(", ")})`);
@@ -962,6 +973,7 @@ class Station {
     }
     const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
     if (!audio) return { reason: "voice failed" } as const;
+    if (tagline && options.commitTagline !== false) this.recordTagline(at);
     this.duoCount += 1;
     this.lastEngine = audio.engine;
     this.lastHostMentioned = banterMentionsHost(turns, config.hostName);
@@ -1018,11 +1030,20 @@ class Station {
     const parts = newsBreakParts(deskLine, stories);
     if (!parts) return { ok: false as const, reason: "not a plain news item", source: deskLine };
     const trace: { raw: string; problems: string[] }[] = [];
-    const duo = await this.duoBreak(parts, category, now, trace);
+    // Previews are not aired, so they never use up Jamie's tagline slot.
+    const duo = await this.duoBreak(parts, category, now, trace, { commitTagline: false });
     if ("reason" in duo) {
       return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra, trace };
     }
     return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, trace, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+  }
+
+  // Decides whether Jamie's tagline is due for a segment at `at` and, if so, records it now so it
+  // is not said again for about an hour (also across restarts).
+  private recordTagline(at: number) {
+    this.taglineLastSaid = at;
+    void saveTaglineLastSaid(at);
+    console.log(`[radio] Jamie tagline scheduled for ${new Date(at).toISOString()}`);
   }
 
   private async speak(script: string, role: VoiceRole = "host") {

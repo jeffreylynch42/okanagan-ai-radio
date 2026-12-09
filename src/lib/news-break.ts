@@ -7,7 +7,7 @@
 //      the read did not already say. If the source has nothing more, there are no reactions and
 //      the station airs a clean read.
 import { tokens } from "@/lib/aired";
-import { COHOST_NAME, HOST_NAME, loadConfig, shortName } from "@/lib/config";
+import { COHOST_NAME, COHOST_OPENER, HOST_NAME, loadConfig, shortName } from "@/lib/config";
 import {
   FILLER_RE,
   banterProblems,
@@ -77,9 +77,10 @@ export function newsBreakParts(deskLine: string, stories: Pick<Story, "title" | 
 // The first content turn (right after the opener) must be the story itself.
 export function newsStructureProblems(turns: Turn[], parts: Pick<NewsBreakParts, "headline" | "outlet">): string[] {
   const problems: string[] = [];
-  const first = turns[1];
-  if (turns.length < 2 || !first) return ["no story turn"];
-  if (turns[0]!.speaker !== "cohost") problems.push("opener not first");
+  // Jamie's tagline, when it is due, is her own first turn; the story is the next one.
+  const first = turns[0]?.text === COHOST_OPENER ? turns[1] : turns[0];
+  if (!first) return ["no story turn"];
+  if (first.speaker !== "cohost") problems.push("story not read by Jamie");
   const need = tokens(parts.headline);
   if (need.size) {
     const have = tokens(first.text);

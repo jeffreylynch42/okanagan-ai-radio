@@ -52,7 +52,7 @@ A song may only be named by its title, and only if the SOURCE or SONG names it. 
 The banter is about the item, plus at most one quick personal reaction or tease between the two. Do not invent personal stories, plans, families or events.
 Say "${ON_AIR_NAME}" at most once. Say the time only if CLOCK is used, at most once.
 Banned: "folks", "stay tuned", "let's dive in", "it's important to note", "whether you're", "vibes", "cozy", "buckle up", "sit back", "can't wait", "amazing", "incredible", "fantastic", exclamation-mark hype, emoji, stage directions, sound effects, laughter in brackets.
-Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: the station adds ${co}'s opening line itself, before your first line.
+Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: that is ${co}'s tagline, and the station decides when she says it.
 Output only the lines.`;
 }
 
@@ -328,7 +328,7 @@ FACTS: use only what the caller said. Do not add any number, date, day, name, pl
 If the caller gave a name, use it at most once. Do not say "${ON_AIR_NAME}" unless the caller did.
 Never mention AI, computers, bots, scripts, transcripts or Suno. Never say who made or sang a song.
 Banned: "folks", "stay tuned", "let's dive in", "vibes", "cozy", "buckle up", "can't wait", "amazing", "incredible", "fantastic", exclamation-mark hype, emoji, stage directions, sound effects, laughter in brackets.
-Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: the station adds ${co}'s opening line itself, before your first line.
+Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: that is ${co}'s tagline, and the station decides when she says it.
 Output only the lines.`;
 }
 
@@ -436,28 +436,40 @@ export async function writeCallinReaction(input: CallinReactionInput, fetchImpl:
 
 // ---------- co-host opener ----------
 
-const OPENER_RE = /^\s*what'?s up,? kelowna\??\s*it'?s your girl jamie\.?\s*/i;
+// The tagline anywhere in a line (the writer is told not to write it).
+const OPENER_ANY_RE = /\bwhat'?s up,? kelowna\??\s*it'?s your girl,? jamie[.!?]?\s*/gi;
 
-// Every segment the co-host speaks in opens with her saying exactly COHOST_OPENER, as her own turn.
-// If the co-host speaks anywhere in the segment and is not already first, she takes the first line.
-// If she does not speak at all, the segment is left alone. A copy the writer produced is removed first.
-export function withCohostOpener<T extends Turn>(turns: T[]): T[] {
+function stripOpenerAnywhere(text: string) {
+  return text.replace(OPENER_ANY_RE, " ").replace(/\s+/g, " ").trim();
+}
+
+function tidy(text: string) {
+  return text.replace(/\s+([,.;:!?])/g, "$1").replace(/^[\s,.;:!?]+/, "").trim();
+}
+
+// Jamie's tagline is her occasional signature (see tagline.ts). When `withTagline` is true she
+// opens the segment with exactly COHOST_OPENER as her own turn (she takes the first line if Luke
+// would have). Otherwise no turn carries it: a copy the writer produced is removed wherever it
+// appears, in either host's lines.
+export function withCohostOpener<T extends Turn>(turns: T[], withTagline = true): T[] {
   if (!turns.some((t) => t.speaker === "cohost")) return turns;
   const cleaned = turns
-    .map((t) => (t.speaker === "cohost" ? { ...t, text: t.text.replace(OPENER_RE, "").trim() } : t))
-    .filter((t) => t.text);
-  // Removing a copy can leave two Luke turns side by side; merge them.
+    .map((t) => ({ ...t, text: tidy(stripOpenerAnywhere(t.text)) }))
+    .filter((t) => t.text && /[A-Za-z0-9]/.test(t.text));
+  // Removing a copy can leave two turns by the same host side by side; merge them.
   const merged: T[] = [];
   for (const t of cleaned) {
     const prev = merged.at(-1);
     if (prev && prev.speaker === t.speaker) prev.text = `${prev.text} ${t.text}`;
     else merged.push({ ...t });
   }
+  if (!withTagline) return merged;
   return [{ speaker: "cohost", text: COHOST_OPENER } as T, ...merged];
 }
 
 // Same rule for a single-voice line the co-host reads.
-export function withCohostOpenerText(text: string) {
-  const rest = text.replace(OPENER_RE, "").trim();
+export function withCohostOpenerText(text: string, withTagline = true) {
+  const rest = tidy(stripOpenerAnywhere(text));
+  if (!withTagline) return tidy(stripOpenerAnywhere(rest));
   return rest ? `${COHOST_OPENER} ${rest}` : COHOST_OPENER;
 }
