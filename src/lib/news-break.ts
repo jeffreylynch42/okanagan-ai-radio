@@ -16,7 +16,7 @@ import {
   reserveWritingCall,
   type Turn,
 } from "@/lib/banter";
-import { cleanHeadline, wordsIn } from "@/lib/desk";
+import { cleanHeadline, splitSentences, wordsIn } from "@/lib/desk";
 import { storyCore, storyDetailSentences } from "@/lib/news-detail";
 import { ON_AIR_NAME } from "@/lib/script";
 import type { Story } from "@/lib/types";
@@ -27,6 +27,8 @@ export const REACTION_MAX_WORDS = 28;
 export const REACTION_TOTAL_MAX_WORDS = 48;
 // Share of the headline's content words the read must carry.
 export const HEADLINE_COVERAGE = 0.6;
+// A read this short with no second sentence is only a headline.
+const HEADLINE_ONLY_WORDS = 12;
 const REACTION_MAX_TOKENS = 120;
 
 export type NewsBreakParts = {
@@ -51,6 +53,13 @@ export function newsBreakParts(deskLine: string, stories: Pick<Story, "title" | 
   if (!core || wordsIn(core) > NEWS_READ_MAX_WORDS) return null;
   const story = stories[0];
   const extra = story ? storyDetailSentences(story, deskLine) : [];
+  // A bare headline is not the story: the first detail sentence joins the read, before the credit.
+  const creditAt = /\s*That's (?:from|according to|per) [^.]+\.\s*$/.exec(core);
+  const body = creditAt ? core.slice(0, creditAt.index) : core;
+  if (extra.length && wordsIn(body) < HEADLINE_ONLY_WORDS && splitSentences(body).length === 1) {
+    const first = extra.shift()!;
+    core = `${body.replace(/\s+$/, "")}${/[.!?]$/.test(body) ? "" : "."} ${first}${creditAt ? ` ${creditAt[0].trim()}` : ""}`;
+  }
   const headline = story ? cleanHeadline(story.title) : (core.split(/(?<=[.!?])\s+/)[0] ?? core);
   return { read: core, extra, headline, outlet };
 }
@@ -147,7 +156,7 @@ export function newsReactionUserPrompt(parts: NewsBreakParts) {
   return [
     `ALREADY READ: ${parts.read}`,
     `EXTRA FACTS (not yet said): ${parts.extra.join(" ")}`,
-    `SOURCE: ${parts.read} ${parts.extra.join(" ")}`,
+    `SOURCE: ${parts.extra.join(" ")} ${parts.read}`,
   ].join("\n");
 }
 
@@ -162,7 +171,8 @@ export async function writeNewsReactions(
   const config = loadConfig();
   if (!config.banterEnabled) return { ok: false, reason: "disabled" };
   if (!parts.extra.length) return { ok: false, reason: "no extra substance" };
-  const source = `${parts.read} ${parts.extra.join(" ")}`;
+  // The credit sits last so the outlet is read cleanly by the guard.
+  const source = `${parts.extra.join(" ")} ${parts.read}`;
   let lastReason = "unwritten";
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!reserveWritingCall()) return { ok: false, reason: "daily cap" };

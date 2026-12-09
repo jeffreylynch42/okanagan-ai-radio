@@ -48,7 +48,7 @@ test("the story must come first after the opener, with the credit", () => {
 const ctx = (parts: NonNullable<ReturnType<typeof newsBreakParts>>) => ({
   read: parts.read,
   extra: parts.extra,
-  source: `${parts.read} ${parts.extra.join(" ")}`,
+  source: `${parts.extra.join(" ")} ${parts.read}`,
   clock: "8:30 in the evening",
   lastSongTitle: "Winter Lights on Bernard Avenue",
   category: "local",
@@ -88,4 +88,20 @@ test("filler phrases are in the guard for any banter", () => {
     ];
     assert.ok(banterProblems(turns, input).includes("banned phrase"), line);
   }
+});
+
+test("a bare headline is joined by its first detail sentence, and old or framing text is dropped", () => {
+  const loans = {
+    title: "B.C. student loans to begin flowing after accidental freeze",
+    summary: "Finance Minister Peter Milobar had said last Thursday that loan payments to students at public post-secondary schools were inadvertently stopped.",
+  };
+  const parts = newsBreakParts("B.C. student loans to begin flowing after accidental freeze. That's from CBC. It's 8:13 in the evening in Kelowna. Okanagan Radio.", [loans])!;
+  assert.match(parts.read, /freeze\. Finance Minister Peter Milobar had said last Thursday .* stopped\. That's from CBC\.$/);
+  assert.deepEqual(parts.extra, []);
+  const crash = newsBreakParts("Crash cleared from Highway 97. Drivers should expect delays. That's according to Castanet.", [
+    { title: "Crash cleared from Highway 97", summary: "UPDATE 2:45 p.m. The crash has now been cleared and traffic is flowing again. ORIGINAL 1:45 p.m. A crash is slowing Harvey Avenue east of Gordon Drive." },
+  ])!;
+  assert.deepEqual(crash.extra, ["The crash has now been cleared and traffic is flowing again."]);
+  const stats = newsBreakParts("It's 9:35 at night in Kelowna. B.C. retail lost 12,300 jobs last month, leaving 317,200 people in that work, Statistics Canada says.", [])!;
+  assert.match(stats.read, /^B\.C\. retail lost 12,300 jobs/);
 });

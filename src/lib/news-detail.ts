@@ -9,7 +9,7 @@ export const NEWS_LENGTH_FACTOR = 1.5;
 const MAX_DETAIL_SENTENCES = 2;
 const MAX_DETAIL_SENTENCE_WORDS = 48;
 
-const UPDATE_LABEL = /^\s*(?:UPDATE|ORIGINAL|EARLIER|BREAKING|DEVELOPING)\b[^:]{0,24}?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)?\s*[:.\-]?\s*/i;
+const UPDATE_LABEL = /^\s*(?:UPDATE|ORIGINAL|EARLIER|BREAKING|DEVELOPING)\b\s*(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)?\s*[:.\-]?\s*/i;
 
 function shortenForCheck(sentence: string) {
   return sentence.split(/\s+/).slice(0, 30).join(" ") + ".";
@@ -38,7 +38,8 @@ function dropLabel(sentence: string) {
 
 // Detail sentences from the story that are not already in the desk line.
 export function storyDetailSentences(story: Pick<Story, "title" | "summary">, deskLine: string): string[] {
-  const raw = (story.summary ?? "").replace(/<[^>]*>/g, " ").trim();
+  // Text after an "ORIGINAL" or "EARLIER" label is the older version of the story: not detail.
+  const raw = (story.summary ?? "").replace(/<[^>]*>/g, " ").split(/\b(?:ORIGINAL|EARLIER)\b/)[0]!.trim();
   const cut = /(\.{3}|\u2026)\s*$/.test(raw);
   let sentences = splitSentences(toSpoken(raw));
   if (cut && sentences.length) sentences = sentences.slice(0, -1);
@@ -69,6 +70,7 @@ export function storyCore(deskLine: string) {
   return deskLine
     .replace(/^That was [^.]+\.\s*/i, "")
     .replace(/^(?:Okanagan Radio|[A-Z][a-z]+ [A-Z][a-z]+ here on Okanagan Radio)\.\s*/, "")
+    .replace(/^It's \d{1,2}(?::\d{2})?\b[^.]*\bin Kelowna\.\s*/i, "")
     .replace(/\s*It's \d{1,2}(?::\d{2})? in the (?:morning|afternoon|evening)\.?.*$/i, "")
     .replace(/\s*Okanagan Radio\.\s*$/, "")
     .trim();
