@@ -11,11 +11,11 @@ const input: BanterInput = {
 };
 
 test("parses speaker lines and merges repeats", () => {
-  const turns = parseBanter("LUKE: Housing starts hit 412 last month.\nKATE: Up from 280!\nKATE: That's a lot of framing crews.", "Lakeshore Luke", "Kalamalka Kate");
+  const turns = parseBanter("LUKE: Housing starts hit 412 last month.\nKATE: Up from 280!\nKATE: That's a lot of framing crews.", "Lakeshore Luke", "Jamie");
   assert.ok(turns);
   assert.equal(turns!.length, 2);
   assert.equal(turns![1]!.speaker, "cohost");
-  assert.match(banterScript(turns!), /^Luke: .* Kate: /);
+  assert.match(banterScript(turns!), /^Luke: .* Jamie: /);
 });
 
 test("rejects unknown speakers and prose", () => {
@@ -67,4 +67,20 @@ test("credited outlet is found with abbreviations", async () => {
   assert.equal(creditedOutlet("From Castanet: More than 20 staff members were shorted. Okanagan Radio."), "Castanet");
   assert.equal(creditedOutlet("The deadline is January 15. That's according to Kelowna Now. It's 9:46 at night in Kelowna."), "Kelowna Now");
   assert.equal(creditedOutlet("Kelowna's jobless rate fell to 8 percent, Statistics Canada says."), null);
+});
+
+test("Jamie opens every segment she speaks in, as her own first turn", async () => {
+  const { withCohostOpener, withCohostOpenerText, COHOST_OPENER } = await import("@/lib/banter");
+  assert.equal(COHOST_OPENER, "What's up, Kelowna? It's your girl Jamie.");
+  const lukeFirst = parseBanter("LUKE: From Castanet: crews were busy.\nJAMIE: Hope everyone's okay.\nLUKE: Me too.")!;
+  const a = withCohostOpener(lukeFirst);
+  assert.deepEqual(a.map((t) => t.speaker), ["cohost", "host", "cohost", "host"]);
+  assert.equal(a[0]!.text, COHOST_OPENER);
+  const jamieFirst = parseBanter("JAMIE: What's up, Kelowna? It's your girl Jamie. Statistics Canada says 412.\nLUKE: Busy.")!;
+  const b = withCohostOpener(jamieFirst);
+  assert.equal(b[0]!.text, COHOST_OPENER);
+  assert.equal(b[1]!.text, "Statistics Canada says 412.");
+  const soloLuke: { speaker: "host" | "cohost"; text: string }[] = [{ speaker: "host", text: "It's 9 in the morning." }];
+  assert.deepEqual(withCohostOpener(soloLuke), soloLuke);
+  assert.equal(withCohostOpenerText("Next up, Vineyard Road."), "What's up, Kelowna? It's your girl Jamie. Next up, Vineyard Road.");
 });

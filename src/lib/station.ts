@@ -28,7 +28,7 @@ import {
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
-import { banterMentionsHost, banterScript, writeBanter, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
+import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeBanter, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
@@ -508,19 +508,21 @@ class Station {
         transcript,
         callerName: input.name,
         clock: spokenClock(new Date(), config.timezone),
-        opener: this.duoCount % 2 === 0 ? "host" : "cohost",
+        opener: "cohost",
       });
       if (!written.ok) {
         console.log(`[radio] call-in reaction fell back to thanks (${written.reason})`);
         return null;
       }
-      const audio = await synthesizeDialogue(written.turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+      // Jamie opens every segment she is in with her own line (added after the guard).
+      const turns = withCohostOpener(written.turns);
+      const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
       if (!audio) return null;
       this.duoCount += 1;
       this.lastEngine = audio.engine;
       return {
-        script: banterScript(written.turns, config.hostName, config.cohostName),
-        turns: written.turns,
+        script: banterScript(turns, config.hostName, config.cohostName),
+        turns,
         audioUrl: audio.url as string | null,
         durationMs: audio.durationMs,
       };
@@ -741,13 +743,15 @@ class Station {
     const config = loadConfig();
     const role: VoiceRole =
       config.banterEnabled && !mentionsHost(script, config.hostName) && this.introCount++ % 2 === 1 ? "cohost" : "host";
-    const spoken = await this.speak(script, role);
+    // A solo intro read by Jamie opens with her line too.
+    const spokenText = role === "cohost" ? withCohostOpenerText(script) : script;
+    const spoken = await this.speak(spokenText, role);
     return {
       id: randomUUID(),
       kind: "talk",
       topic: "intro",
       title: `Introducing ${choice.title}`,
-      script,
+      script: spokenText,
       audioUrl: spoken.audioUrl,
       startTime,
       durationMs: spoken.durationMs,
@@ -928,7 +932,8 @@ class Station {
   // the caller then airs the single-host line exactly as before.
   private async duoBreak(source: string, category: string, now: Date) {
     const config = loadConfig();
-    const opener: Speaker = this.duoCount % 2 === 0 ? "host" : "cohost";
+    // Jamie always opens a two-host break with her own line, so the writer is asked to have her first too.
+    const opener: Speaker = "cohost";
     const written = await writeBanter({
       source,
       category,
@@ -940,16 +945,17 @@ class Station {
       console.log(`[radio] duo fell back to solo (${written.reason})`);
       return null;
     }
-    const audio = await synthesizeDialogue(written.turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    const turns = withCohostOpener(written.turns);
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
     if (!audio) return null;
     this.duoCount += 1;
     this.lastEngine = audio.engine;
-    this.lastHostMentioned = banterMentionsHost(written.turns, config.hostName);
+    this.lastHostMentioned = banterMentionsHost(turns, config.hostName);
     return {
-      script: banterScript(written.turns, config.hostName, config.cohostName),
+      script: banterScript(turns, config.hostName, config.cohostName),
       audioUrl: audio.url as string | null,
       durationMs: audio.durationMs,
-      turns: written.turns,
+      turns,
       via: written.via,
     };
   }

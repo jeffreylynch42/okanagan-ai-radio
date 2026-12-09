@@ -87,9 +87,12 @@ export function ttsInstructionsFor(hostName: string) {
 
 export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);
 
-// Co-host. Kal Lake is the next lake up the valley from Luke's lakeshore. Override with COHOST_NAME.
-export const COHOST_NAME = "Kalamalka Kate";
+// Co-host. Renamed from Kalamalka Kate to Jamie (Jeff, Dec 8). Override with COHOST_NAME.
+export const COHOST_NAME = "Jamie";
 export const COHOST_VOICE = "coral";
+
+// How the co-host opens every segment she speaks in. Added in code (withCohostOpener), not by the writer.
+export const COHOST_OPENER = "What's up, Kelowna? It's your girl Jamie.";
 
 // First names the two use with each other on air.
 export function shortName(name: string) {

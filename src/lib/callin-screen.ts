@@ -17,7 +17,7 @@ const EXTRA_SLURS = /\w*(?:fuck|shit|cunt|bitch|asshole|dickhead|motherf)\w*|\b(
 const SEXUAL =
   /\b(sex(?:y|ual|ually)?|porn\w*|nudes?|naked|horny|blowjobs?|orgasm\w*|penis|vagina|boobs?|tits|dildos?|masturbat\w*|erotic|hookers?|prostitut\w*|rap(?:e|ed|es|ing|ist|ists)|molest\w*|pedo\w*|cum|cumming)\b/i;
 const THREAT = [
-  /\b(kill|murder|shoot|stab|strangle|bomb|hurt|burn down|blow up|beat up|assault)\s+(you|him|her|them|everyone|everybody|people|the (?:station|place|building|school|hosts?)|luke|kate)\b/i,
+  /\b(kill|murder|shoot|stab|strangle|bomb|hurt|burn down|blow up|beat up|assault)\s+(you|him|her|them|everyone|everybody|people|the (?:station|place|building|school|hosts?)|luke|kate|jamie)\b/i,
   /\b(i(?:'|’)?ll|i will|i(?:'|’)?m going to|i am going to|i(?:'|’)?m gonna|gonna|going to|we(?:'|’)?ll|we will|you(?:'|’)?ll|you will)\s+(?:\w+\s+){0,2}(kill|murder|shoot|stab|strangle|bomb|hurt|burn|destroy|find you)\b/i,
   /\b(bomb threat|death threat|i know where you (?:live|work)|watch your back|you(?:'|’)?re dead|you are dead|shoot up|mass shooting)\b/i,
 ];
