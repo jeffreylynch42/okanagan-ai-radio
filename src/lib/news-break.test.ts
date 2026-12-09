@@ -101,7 +101,15 @@ test("a bare headline is joined by its first detail sentence, and old or framing
   const crash = newsBreakParts("Crash cleared from Highway 97. Drivers should expect delays. That's according to Castanet.", [
     { title: "Crash cleared from Highway 97", summary: "UPDATE 2:45 p.m. The crash has now been cleared and traffic is flowing again. ORIGINAL 1:45 p.m. A crash is slowing Harvey Avenue east of Gordon Drive." },
   ])!;
-  assert.deepEqual(crash.extra, ["The crash has now been cleared and traffic is flowing again."]);
+  // "Traffic is flowing again" adds nothing to "crash cleared": not a new fact.
+  assert.deepEqual(crash.extra, []);
   const stats = newsBreakParts("It's 9:35 at night in Kelowna. B.C. retail lost 12,300 jobs last month, leaving 317,200 people in that work, Statistics Canada says.", [])!;
   assert.match(stats.read, /^B\.C\. retail lost 12,300 jobs/);
+});
+
+test("the time line is dropped whatever the wording or position", () => {
+  const a = newsBreakParts("RCMP blocked off an intersection in Rutland. That's according to Castanet. It's 9:40 at night in Kelowna. Okanagan Radio.", [])!;
+  assert.equal(a.read, "RCMP blocked off an intersection in Rutland. That's according to Castanet.");
+  const b = newsBreakParts("RCMP blocked off an intersection in Rutland. That's according to Castanet. It's 8:34 in the evening in Kelowna. Okanagan Radio.", [])!;
+  assert.equal(b.read, a.read);
 });

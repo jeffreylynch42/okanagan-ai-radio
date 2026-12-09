@@ -946,10 +946,10 @@ class Station {
   // its credit), then at most two short reactions that each add a fact from the same source.
   // Null when the source has nothing more to add, a reaction fails the guard, the story is not
   // first, or a voice fails; the caller then airs a clean single-host read.
-  private async duoBreak(parts: NewsBreakParts, category: string, now: Date) {
+  private async duoBreak(parts: NewsBreakParts, category: string, now: Date, trace?: { raw: string; problems: string[] }[]) {
     const config = loadConfig();
     const clock = spokenClock(now, config.timezone);
-    const reactions = await writeNewsReactions(parts, { category, clock, lastSongTitle: this.aired.lastSongTitle });
+    const reactions = await writeNewsReactions(parts, { category, clock, lastSongTitle: this.aired.lastSongTitle }, trace);
     if (!reactions.ok) {
       console.log(`[radio] news break stays a clean read (${reactions.reason})`);
       return { reason: reactions.reason } as const;
@@ -977,7 +977,7 @@ class Station {
   // Admin check: write and render one two-host news break without airing it. With
   // { withDetail: true } it takes the first current story that has extra substance, so the
   // reactions can be heard even when the next scheduled item is a plain read.
-  async previewDuo(options: { withDetail?: boolean } = {}) {
+  async previewDuo(options: { withDetail?: boolean; index?: number } = {}) {
     const config = loadConfig();
     const brief = await this.ensureBrief();
     const now = new Date();
@@ -992,7 +992,8 @@ class Station {
           const desk = text ? `${text} That's according to ${story.source}.` : "";
           return { story, desk, extra: storyDetailSentences(story, desk) };
         })
-        .find((c) => c.desk && c.extra.length > 0);
+        .map((c) => ({ ...c, parts: c.desk ? newsBreakParts(c.desk, [c.story]) : null }))
+        .filter((c) => c.parts && c.parts.extra.length > 0)[options.index ?? 0];
       if (!found) return { ok: false as const, reason: "no current story has extra detail", source: "" };
       deskLine = found.desk;
       stories = [found.story];
@@ -1016,11 +1017,12 @@ class Station {
     }
     const parts = newsBreakParts(deskLine, stories);
     if (!parts) return { ok: false as const, reason: "not a plain news item", source: deskLine };
-    const duo = await this.duoBreak(parts, category, now);
+    const trace: { raw: string; problems: string[] }[] = [];
+    const duo = await this.duoBreak(parts, category, now, trace);
     if ("reason" in duo) {
-      return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra };
+      return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra, trace };
     }
-    return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+    return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, trace, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
   }
 
   private async speak(script: string, role: VoiceRole = "host") {

@@ -61,7 +61,17 @@ export function newsBreakParts(deskLine: string, stories: Pick<Story, "title" | 
     core = `${body.replace(/\s+$/, "")}${/[.!?]$/.test(body) ? "" : "."} ${first}${creditAt ? ` ${creditAt[0].trim()}` : ""}`;
   }
   const headline = story ? cleanHeadline(story.title) : (core.split(/(?<=[.!?])\s+/)[0] ?? core);
-  return { read: core, extra, headline, outlet };
+  // A detail sentence only counts if it carries at least four content words the read did not
+  // already say (so "traffic is flowing again" after "crash cleared" is not new).
+  const said = new Set([...factWords(`${core} ${headline}`)].map((w) => w.slice(0, 5)));
+  // Name lists ("Jane Doe, Member of Parliament for ...") are not facts a host can say.
+  const nameList = (sentence: string) => {
+    const words = sentence.split(/\s+/);
+    return words.filter((w) => /^[A-Z]/.test(w)).length / words.length > 0.4;
+  };
+  const vague = /\b(?:further|more) (?:details|information)\b|\bupdates? (?:as|when)\b|\bwill be (?:provided|released)\b|\bcould not be reached\b/i;
+  const fresh = extra.filter((sentence) => !nameList(sentence) && !vague.test(sentence) && [...factWords(sentence)].filter((w) => !said.has(w.slice(0, 5))).length >= 4);
+  return { read: core, extra: fresh, headline, outlet };
 }
 
 // The first content turn (right after the opener) must be the story itself.
@@ -167,6 +177,7 @@ export type ReactionResult = { ok: true; turns: Turn[] } | { ok: false; reason: 
 export async function writeNewsReactions(
   parts: NewsBreakParts,
   extra: { category: string; clock: string; lastSongTitle: string | null },
+  trace?: { raw: string; problems: string[] }[],
 ): Promise<ReactionResult> {
   const config = loadConfig();
   if (!config.banterEnabled) return { ok: false, reason: "disabled" };
@@ -190,9 +201,13 @@ export async function writeNewsReactions(
       if (!response.ok) return { ok: false, reason: `http ${response.status}` };
       const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
       const raw = (payload.choices?.[0]?.message?.content ?? "").trim();
-      if (/^none\.?$/i.test(raw)) return { ok: false, reason: "writer found nothing to add" };
+      if (/^none\.?$/i.test(raw)) {
+        trace?.push({ raw, problems: [] });
+        return { ok: false, reason: "writer found nothing to add" };
+      }
       const parsed = parseBanter(raw, config.hostName, config.cohostName);
       if (!parsed) {
+        trace?.push({ raw, problems: ["unparsed"] });
         lastReason = "unparsed";
         continue;
       }
@@ -206,6 +221,7 @@ export async function writeNewsReactions(
         cohostName: config.cohostName,
         category: extra.category,
       });
+      trace?.push({ raw, problems });
       if (problems.length) {
         lastReason = problems.join(", ");
         console.log(`[radio] news reactions rejected: ${lastReason}`);

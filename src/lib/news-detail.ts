@@ -71,6 +71,7 @@ export function storyCore(deskLine: string) {
     .replace(/^That was [^.]+\.\s*/i, "")
     .replace(/^(?:Okanagan Radio|[A-Z][a-z]+ [A-Z][a-z]+ here on Okanagan Radio)\.\s*/, "")
     .replace(/^It's \d{1,2}(?::\d{2})?\b[^.]*\bin Kelowna\.\s*/i, "")
+    .replace(/\s*It's \d{1,2}(?::\d{2})?\b[^.]*\bin Kelowna\.?.*$/i, "")
     .replace(/\s*It's \d{1,2}(?::\d{2})? in the (?:morning|afternoon|evening)\.?.*$/i, "")
     .replace(/\s*Okanagan Radio\.\s*$/, "")
     .trim();
