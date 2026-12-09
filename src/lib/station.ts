@@ -28,9 +28,11 @@ import {
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
+import { breakProblems } from "@/lib/desk";
+import { longerNewsSource } from "@/lib/news-detail";
 import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeBanter, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
-import type { ContentBrief, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
+import type { ContentBrief, Story, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
 import { startListening, stopListening, type SessionEvent } from "@/lib/listeners";
 
@@ -823,6 +825,7 @@ class Station {
     let draft: string;
     let title = config.stationName;
     let updateCategory: string | null = null;
+    let updateStories: Story[] = [];
     if (active === "update") {
       const pick = pickUpdate({
         brief,
@@ -838,6 +841,7 @@ class Station {
       draft = pick.script;
       title = pick.title;
       updateCategory = pick.category;
+      updateStories = pick.stories;
       stories = pick.stories
         .filter((story: { title: string; url: string; source: string }) => story.url)
         .map((story: { title: string; url: string; source: string }) => ({
@@ -885,7 +889,7 @@ class Station {
     if (active === "update" && updateCategory && updateCategory !== "backsell" && config.banterEnabled) {
       const wantDuo = DUO_PATTERN[this.updateCount % DUO_PATTERN.length];
       this.updateCount += 1;
-      if (wantDuo) duo = await this.duoBreak(draft, updateCategory, ctx.now);
+      if (wantDuo) duo = await this.duoBreak(longerNewsSource(draft, updateStories), updateCategory, ctx.now);
     }
     if (duo) {
       if (request) {
@@ -905,6 +909,11 @@ class Station {
         stories: stories.filter((story) => story.url),
         request,
       };
+    }
+    // Solo news breaks get the same extra source detail as the two-host ones.
+    if (active === "update" && updateCategory && updateCategory !== "backsell") {
+      const longer = longerNewsSource(draft, updateStories);
+      if (longer !== draft && breakProblems(longer).length === 0) draft = longer;
     }
     const rewritten = active === "id" || active === "update" ? { text: draft } : await maybeRewrite(draft);
     this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
@@ -977,9 +986,10 @@ class Station {
       mentionHost: false,
     });
     if (pick.category === "backsell") return { ok: false as const, reason: "nothing to talk about", source: pick.script };
-    const duo = await this.duoBreak(pick.script, pick.category, now);
-    if (!duo) return { ok: false as const, reason: "fell back to solo", source: pick.script };
-    return { ok: true as const, category: pick.category, source: pick.script, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+    const source = longerNewsSource(pick.script, pick.stories);
+    const duo = await this.duoBreak(source, pick.category, now);
+    if (!duo) return { ok: false as const, reason: "fell back to solo", source };
+    return { ok: true as const, category: pick.category, source, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
   }
 
   private async speak(script: string, role: VoiceRole = "host") {

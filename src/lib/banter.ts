@@ -191,6 +191,19 @@ export function creditedOutlet(source: string) {
   return m ? m[1]!.replace(/^the\s+/i, "").trim() : null;
 }
 
+// Adds the source's outlet credit to the last turn when no turn names the outlet.
+export function restoreSourceCredit(turns: Turn[], source: string): Turn[] {
+  const outlet = creditedOutlet(source);
+  if (!outlet || !turns.length) return turns;
+  const all = turns.map((t) => t.text).join(" ").toLowerCase();
+  if (all.includes(outlet.toLowerCase())) return turns;
+  const form = /according to/i.test(source) ? "according to" : /\bper\b/i.test(source) ? "per" : "from";
+  const out = turns.map((t) => ({ ...t }));
+  const last = out[out.length - 1]!;
+  last.text = `${last.text.replace(/\s+$/, "")} That's ${form} ${outlet}.`;
+  return out;
+}
+
 export function banterScript(turns: Turn[], hostName = HOST_NAME, cohostName = COHOST_NAME) {
   return turns
     .map((t) => `${shortName(t.speaker === "host" ? hostName : cohostName)}: ${t.text}`)
@@ -262,8 +275,11 @@ export async function writeBanter(input: BanterInput): Promise<BanterResult> {
     }
     const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
     const raw = payload.choices?.[0]?.message?.content ?? "";
-    const turns = parseBanter(raw, full.hostName, full.cohostName);
-    if (!turns) return { ok: false, reason: "unparsed" };
+    const parsed = parseBanter(raw, full.hostName, full.cohostName);
+    if (!parsed) return { ok: false, reason: "unparsed" };
+    // The outlet the desk credited is put back in code when the writer drops it, so a duo break
+    // is not thrown away over a missing "according to CBC".
+    const turns = restoreSourceCredit(parsed, full.source);
     const problems = banterProblems(turns, full);
     if (problems.length) {
       console.log(`[radio] banter rejected: ${problems.join(", ")}`);

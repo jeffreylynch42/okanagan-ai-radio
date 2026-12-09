@@ -61,7 +61,7 @@ function endsComplete(sentence: string) {
   return /[.!?]["')\]]*$/.test(sentence);
 }
 
-const JUNK_SENTENCE =
+export const JUNK_SENTENCE =
   /\b(read more|click here|sign up|subscribe|newsletter|photo:|photo by|video:|castanet news|follow us|advertisement|learn more|visit our|for more information)\b/i;
 
 // Newsroom puns and weather metaphors for money and housing stories.
