@@ -28,9 +28,10 @@ import {
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
-import { breakProblems } from "@/lib/desk";
-import { longerNewsSource } from "@/lib/news-detail";
-import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeBanter, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
+import { breakProblems, composeStoryText } from "@/lib/desk";
+import { longerNewsSource, storyDetailSentences } from "@/lib/news-detail";
+import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
+import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import type { ContentBrief, Story, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
@@ -889,7 +890,11 @@ class Station {
     if (active === "update" && updateCategory && updateCategory !== "backsell" && config.banterEnabled) {
       const wantDuo = DUO_PATTERN[this.updateCount % DUO_PATTERN.length];
       this.updateCount += 1;
-      if (wantDuo) duo = await this.duoBreak(longerNewsSource(draft, updateStories), updateCategory, ctx.now);
+      if (wantDuo) {
+        const parts = newsBreakParts(draft, updateStories);
+        const made = parts ? await this.duoBreak(parts, updateCategory, ctx.now) : null;
+        if (made && !("reason" in made)) duo = made;
+      }
     }
     if (duo) {
       if (request) {
@@ -937,26 +942,26 @@ class Station {
     };
   }
 
-  // A two-host version of a desk line. Null when the writing step or either voice fails;
-  // the caller then airs the single-host line exactly as before.
-  private async duoBreak(source: string, category: string, now: Date) {
+  // A two-host news break: Jamie's opener, then the story read in full (from the desk line, with
+  // its credit), then at most two short reactions that each add a fact from the same source.
+  // Null when the source has nothing more to add, a reaction fails the guard, the story is not
+  // first, or a voice fails; the caller then airs a clean single-host read.
+  private async duoBreak(parts: NewsBreakParts, category: string, now: Date) {
     const config = loadConfig();
-    // Jamie always opens a two-host break with her own line, so the writer is asked to have her first too.
-    const opener: Speaker = "cohost";
-    const written = await writeBanter({
-      source,
-      category,
-      clock: spokenClock(now, config.timezone),
-      lastSongTitle: this.aired.lastSongTitle,
-      opener,
-    });
-    if (!written.ok) {
-      console.log(`[radio] duo fell back to solo (${written.reason})`);
-      return null;
+    const clock = spokenClock(now, config.timezone);
+    const reactions = await writeNewsReactions(parts, { category, clock, lastSongTitle: this.aired.lastSongTitle });
+    if (!reactions.ok) {
+      console.log(`[radio] news break stays a clean read (${reactions.reason})`);
+      return { reason: reactions.reason } as const;
     }
-    const turns = withCohostOpener(written.turns);
+    const turns = withCohostOpener<Turn>([{ speaker: "cohost", text: parts.read }, ...reactions.turns]);
+    const structure = newsStructureProblems(turns, parts);
+    if (structure.length) {
+      console.log(`[radio] news break stays a clean read (${structure.join(", ")})`);
+      return { reason: structure.join(", ") } as const;
+    }
     const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
-    if (!audio) return null;
+    if (!audio) return { reason: "voice failed" } as const;
     this.duoCount += 1;
     this.lastEngine = audio.engine;
     this.lastHostMentioned = banterMentionsHost(turns, config.hostName);
@@ -965,31 +970,57 @@ class Station {
       audioUrl: audio.url as string | null,
       durationMs: audio.durationMs,
       turns,
-      via: written.via,
+      via: "llm" as const,
     };
   }
 
-  // Admin check: write and render one two-host break from the current desk without airing it.
-  async previewDuo() {
+  // Admin check: write and render one two-host news break without airing it. With
+  // { withDetail: true } it takes the first current story that has extra substance, so the
+  // reactions can be heard even when the next scheduled item is a plain read.
+  async previewDuo(options: { withDetail?: boolean } = {}) {
     const config = loadConfig();
     const brief = await this.ensureBrief();
     const now = new Date();
-    const pick = pickUpdate({
-      brief,
-      aired: this.aired.items,
-      lastCategory: this.aired.lastCategory,
-      lastSongTitle: this.aired.lastSongTitle,
-      phraseIndex: this.aired.phraseIndex + this.duoCount,
-      now,
-      timeZone: config.timezone,
-      hostName: config.hostName,
-      mentionHost: false,
-    });
-    if (pick.category === "backsell") return { ok: false as const, reason: "nothing to talk about", source: pick.script };
-    const source = longerNewsSource(pick.script, pick.stories);
-    const duo = await this.duoBreak(source, pick.category, now);
-    if (!duo) return { ok: false as const, reason: "fell back to solo", source };
-    return { ok: true as const, category: pick.category, source, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+    let deskLine: string;
+    let stories: Story[];
+    let category: string;
+    if (options.withDetail) {
+      const candidates = [...brief.news, ...brief.wider, ...brief.events];
+      const found = candidates
+        .map((story) => {
+          const text = composeStoryText(story);
+          const desk = text ? `${text} That's according to ${story.source}.` : "";
+          return { story, desk, extra: storyDetailSentences(story, desk) };
+        })
+        .find((c) => c.desk && c.extra.length > 0);
+      if (!found) return { ok: false as const, reason: "no current story has extra detail", source: "" };
+      deskLine = found.desk;
+      stories = [found.story];
+      category = "local";
+    } else {
+      const pick = pickUpdate({
+        brief,
+        aired: this.aired.items,
+        lastCategory: this.aired.lastCategory,
+        lastSongTitle: this.aired.lastSongTitle,
+        phraseIndex: this.aired.phraseIndex + this.duoCount,
+        now,
+        timeZone: config.timezone,
+        hostName: config.hostName,
+        mentionHost: false,
+      });
+      if (pick.category === "backsell") return { ok: false as const, reason: "nothing to talk about", source: pick.script };
+      deskLine = pick.script;
+      stories = pick.stories;
+      category = pick.category;
+    }
+    const parts = newsBreakParts(deskLine, stories);
+    if (!parts) return { ok: false as const, reason: "not a plain news item", source: deskLine };
+    const duo = await this.duoBreak(parts, category, now);
+    if ("reason" in duo) {
+      return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra };
+    }
+    return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
   }
 
   private async speak(script: string, role: VoiceRole = "host") {

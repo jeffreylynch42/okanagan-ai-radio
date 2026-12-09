@@ -12,6 +12,10 @@ import { hasFluff, ON_AIR_NAME } from "@/lib/script";
 export type Speaker = "host" | "cohost";
 export type Turn = { speaker: Speaker; text: string };
 
+// Generic filler Jeff does not want on air, in any banter line.
+export const FILLER_RE =
+  /\b(drive (?:careful|safe|safely)|stay safe|be safe|fingers crossed|(?:that'?s )?tough to hear|gotta support|got to support|keep(?:ing)? the spirits|spirits high|some good music|good music|look out for each other|looking out for each other|let'?s hope|here'?s hoping|really hope|scary out there|tough times|that'?s a lot of people|makes you wonder|bounce back|hang in there)\b/i;
+
 export const BANTER_MAX_WORDS = 90;
 export const BANTER_MAX_TURN_WORDS = 42;
 export const BANTER_MIN_TURNS = 2;
@@ -144,7 +148,7 @@ export function banterProblems(turns: Turn[], input: BanterInput): string[] {
   const total = wordsIn(all);
   if (total > BANTER_MAX_WORDS) problems.push("too long");
   if (total < 14) problems.push("too short");
-  if (hasFluff(all)) problems.push("banned phrase");
+  if (hasFluff(all) || FILLER_RE.test(all)) problems.push("banned phrase");
   if (/https?:\/\/|www\./i.test(all)) problems.push("url");
   if (/\b(suno|a\.?\s?i\.?|artificial intelligence|chat ?gpt|openai|algorithm|generated|robot|computer[- ]?voice|script)\b/i.test(all)) {
     problems.push("credit");

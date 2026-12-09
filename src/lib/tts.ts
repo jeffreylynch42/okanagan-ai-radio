@@ -1,6 +1,6 @@
 import { execFile } from "child_process";
 import { createHash } from "crypto";
-import { access, mkdir, rename, unlink, writeFile } from "fs/promises";
+import { access, mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
@@ -188,17 +188,14 @@ export async function synthesize(text: string, role: VoiceRole = "host"): Promis
   if (config.ttsApiKey) {
     const tries = [primaryVoice(role)];
     if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
-    for (const [index, voice] of tries.entries()) {
-      // Only the co-host's own voice is shifted, never the onyx fallback.
-      const shift = role === "cohost" && index === 0 && (await hasRubberband());
-      const hash = cacheKey(`cloud${shift ? COHOST_PITCH_TAG : ""}`, voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
+    for (const voice of tries) {
+      const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
       const hit = await cached(hash, "cloud").catch(() => null);
       if (hit) return hit;
       try {
         const mp3Path = path.join(audioDir(), `${hash}.mp3`);
         await mkdir(audioDir(), { recursive: true });
         await synthesizeCloud(clean, mp3Path, voice);
-        if (shift) await shiftCohostPitch(mp3Path);
         return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
       } catch (error) {
         console.error("[radio] cloud tts failed", voice.model, voice.voice, error);
@@ -257,51 +254,12 @@ const TAIL_KEEP_S = 0.06;
 
 export type DialogueTurn = { role: VoiceRole; text: string };
 
-// Jamie (co-host), voice B picked by Jeff: +1.5 semitones, formants shifted, tempo unchanged.
-export const COHOST_PITCH_FILTER = "rubberband=pitch=1.0905:formant=shifted:pitchq=quality";
-const COHOST_PITCH_TAG = "cohostpitch1.0905fs";
-
-let rubberbandAvailable: boolean | null = null;
-async function hasRubberband() {
-  if (rubberbandAvailable !== null) return rubberbandAvailable;
-  try {
-    const { stdout } = await exec(ffmpegBin(), ["-hide_banner", "-filters"], { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
-    rubberbandAvailable = /\brubberband\b/.test(stdout);
-  } catch {
-    rubberbandAvailable = false;
-  }
-  if (!rubberbandAvailable) console.error("[radio] ffmpeg has no rubberband filter; Jamie stays unshifted");
-  return rubberbandAvailable;
-}
-
-// Raises the co-host's pitch in place. Never throws: if the filter is missing or fails, the
-// original clip is kept so Jamie is never silent.
-export async function shiftCohostPitch(file: string): Promise<boolean> {
-  if (!(await hasRubberband())) return false;
-  const tmp = `${file}.pitch.mp3`;
-  try {
-    await exec(
-      ffmpegBin(),
-      ["-y", "-hide_banner", "-loglevel", "error", "-i", file, "-af", COHOST_PITCH_FILTER,
-        "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", tmp],
-      { timeout: 30_000 },
-    );
-    await rename(tmp, file);
-    return true;
-  } catch (error) {
-    console.error("[radio] co-host pitch shift failed; using unshifted clip", error);
-    await unlinkQuiet(tmp);
-    return false;
-  }
-}
-
 async function cloudClip(text: string, role: VoiceRole): Promise<string | null> {
   const voice = primaryVoice(role);
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
   if (!clean) return null;
   // Raw clips, without the station lead-in pad; the joined file gets one pad at the very start.
-  const shift = role === "cohost" && (await hasRubberband());
-  const hash = cacheKey(`cloud-raw${shift ? COHOST_PITCH_TAG : ""}`, voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
+  const hash = cacheKey("cloud-raw", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
   const file = path.join(audioDir(), `turn-${hash}.mp3`);
   if (await exists(file)) return file;
   await mkdir(audioDir(), { recursive: true });
@@ -316,7 +274,6 @@ async function cloudClip(text: string, role: VoiceRole): Promise<string | null> 
   });
   if (!response.ok) throw new Error(`tts ${response.status} ${voice.model} ${voice.voice}`);
   await writeFile(file, Buffer.from(await response.arrayBuffer()));
-  if (shift) await shiftCohostPitch(file);
   return file;
 }
 
@@ -383,7 +340,6 @@ export async function joinTurns(files: string[], target: string, gapMs = DIALOGU
 function dialogueKey(turns: DialogueTurn[]) {
   const h = createHash("sha256");
   h.update(`dialogue\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
-  if (rubberbandAvailable && turns.some((t) => t.role === "cohost")) h.update(`${COHOST_PITCH_TAG}\n`);
   for (const t of turns) {
     const v = primaryVoice(t.role);
     h.update(`${v.model}\n${v.voice}\n${v.instructions}\n${t.text}\n`);
@@ -396,7 +352,6 @@ function dialogueKey(turns: DialogueTurn[]) {
 export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthResult | null> {
   const config = loadConfig();
   if (!config.ttsApiKey || !turns.length) return null;
-  if (turns.some((t) => t.role === "cohost")) await hasRubberband();
   const hash = dialogueKey(turns);
   const hit = await cached(hash, "cloud").catch(() => null);
   if (hit) return hit;
@@ -414,5 +369,58 @@ export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthRe
   } catch (error) {
     console.error("[radio] dialogue tts failed", error);
     return null;
+  }
+}
+
+// ---------- admin voice preview ----------
+// Renders one piece of text in any OpenAI voice and instructions through the same join step the
+// station uses (matched to the station loudness, usual lead-in), so a sample sounds as it would on
+// air. Nothing is aired or cached for air. Used by POST /api/admin/voice-preview.
+
+export const PREVIEW_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
+export const PREVIEW_MAX_TEXT = 900;
+export const PREVIEW_MAX_INSTRUCTIONS = 700;
+export const PREVIEW_DAILY_CAP = 60;
+
+let previewDay = "";
+let previewCount = 0;
+
+export function reservePreview() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== previewDay) {
+    previewDay = day;
+    previewCount = 0;
+  }
+  if (previewCount >= PREVIEW_DAILY_CAP) return false;
+  previewCount += 1;
+  return true;
+}
+
+export type VoicePreviewInput = { voice: string; instructions?: string; text: string; model?: string };
+
+export async function renderVoicePreview(input: VoicePreviewInput): Promise<{ audio: Buffer; lufs: number | null; durationMs: number }> {
+  const config = loadConfig();
+  if (!config.ttsApiKey) throw new Error("no tts key");
+  const model = input.model?.trim() || config.ttsModel;
+  const payload: Record<string, unknown> = { model, voice: input.voice, input: input.text, response_format: "mp3" };
+  if (input.instructions && !model.startsWith("tts-1")) payload.instructions = input.instructions;
+  const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.ttsApiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`tts ${response.status} ${model} ${input.voice}`);
+  await mkdir(audioDir(), { recursive: true });
+  const stamp = createHash("sha256").update(`${Date.now()}${Math.random()}`).digest("hex").slice(0, 16);
+  const raw = path.join(audioDir(), `preview-raw-${stamp}.mp3`);
+  const out = path.join(audioDir(), `preview-${stamp}.mp3`);
+  try {
+    await writeFile(raw, Buffer.from(await response.arrayBuffer()));
+    await joinTurns([raw], out);
+    return { audio: await readFile(out), lufs: await measureLufs(out), durationMs: await durationMs(out) };
+  } finally {
+    await unlinkQuiet(raw);
+    await unlinkQuiet(out);
   }
 }
