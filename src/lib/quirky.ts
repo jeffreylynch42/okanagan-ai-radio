@@ -35,6 +35,15 @@ const CACHE_MS = 20 * 60_000;
 const QUIRKY_RE =
   /\b(bears?|cubs?|goose|geese|deer|moose|turkeys?|raccoons?|coyotes?|cougars?|beavers?|porcupines?|skunks?|owls?|eagles?|seals?|otters?|chickens?|hens?|roosters?|goats?|llamas?|alpacas?|pigs?|cows?|donkeys?|cats?|dogs?|pets?|squirrels?|marmots?|critters?|wildlife visitor|costume|costumes|halloween|santa suits?|ugly sweater|world record|guinness|quirky|bizarre|unusual|weird|strange|odd|hilarious|prank|mix-?up|mistaken|lookalike|doughnut|donut|poutine|gnome|snowman|pumpkin|unicorn|giant|oversized|3d[- ]print\w*|leg brace|jack skellington|wonky|cheeky|silly|funny)\b/i;
 
+// Worthy or feel-good stories are not the odd, ridiculous premise Jeff wants ("Make it more
+// exciting and a bit edgy", Dec 15 9 PM). Charity, fundraising and inspirational stories are skipped.
+const WORTHY_RE =
+  /\b(charit\w*|fundrais\w*|raise[sd]? (money|funds|awareness)|raising (money|funds|awareness)|donat\w*|food bank|hospice|cancer|foundation|good cause|heartwarming|inspir\w*|heroes|hero|volunteers?|giving back)\b/i;
+
+// Odd or ridiculous premises get a boost: animals causing chaos, weird disputes, bizarre records.
+const EDGY_RE =
+  /\b(chaos|chaotic|rampage|ransack\w*|broke into|breaks? into|loose|on the loose|escaped|stuck|dispute|feud|feuding|neighbou?rs?|bylaw|banned|bizarre|ridiculous|absurd|outrage\w*|fight|row over|sparks?|complain\w*|standoff|wild|mayhem|havoc|destroys?|trashe[sd]|wreak\w*)\b/i;
+
 // Never a funny premise: harm, crime, tragedy, politics, money trouble.
 const NOT_FUNNY_RE =
   /\b(kill(?:s|ed|ing)?|dead|death|deaths|died|dies|fatal\w*|murder\w*|homicide|shoot(?:s|ing)?|shot|stabb\w*|assault\w*|attack(?:s|ed)?|mauled|injur\w*|hospitali[sz]ed|crash\w*|collision|missing|victim|sexual\w*|abuse|overdose|suicide|body|charged|court|sentenced|trial|lawsuit|arrest\w*|theft|stolen|stole|scam\w*|fraud|fire|wildfire|flood\w*|evacuat\w*|outbreak|obituar\w*|election|premier|minister|mla|\bmp\b|parliament|council votes|mayor|trump|carney|poilievre|tariffs?|politic\w*|protest\w*|strike|layoffs?|laid off|bankrupt\w*|tax(?:es)?|budget)\b/i;
@@ -59,11 +68,12 @@ export function classifyRegion(story: Pick<Story, "title" | "summary" | "scope">
 export function quirkScore(story: Pick<Story, "title" | "summary">): number {
   const title = cleanHeadline(story.title);
   const hay = title + " " + (story.summary ?? "");
-  if (NOT_FUNNY_RE.test(hay) || isSkippedStory(story.title, story.summary ?? "")) return 0;
+  if (NOT_FUNNY_RE.test(hay) || WORTHY_RE.test(hay) || isSkippedStory(story.title, story.summary ?? "")) return 0;
   let score = 0;
   const titleHits = title.match(new RegExp(QUIRKY_RE.source, "gi"))?.length ?? 0;
   const bodyHits = (story.summary ?? "").match(new RegExp(QUIRKY_RE.source, "gi"))?.length ?? 0;
   score += titleHits * 2 + Math.min(bodyHits, 3);
+  if (score > 0 && EDGY_RE.test(hay)) score += 3;
   return score;
 }
 

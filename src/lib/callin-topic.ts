@@ -7,17 +7,17 @@ import { splitSentences, wordsIn } from "@/lib/desk";
 import { hasFluff, ON_AIR_NAME } from "@/lib/script";
 import type { TopicParts } from "@/lib/quirky";
 
-export const TOPIC_MAX_REACTIONS = 2;
+export const TOPIC_MAX_REACTIONS = 3;
 export const TOPIC_REACTION_MAX_WORDS = 26;
 // Whole segment, including the read and the invitation. About 170 words is about 70 seconds.
 export const TOPIC_MAX_WORDS = 170;
 const TOPIC_MAX_TOKENS = 200;
 
 export const CALLIN_INVITES: readonly string[] = [
-  "Call in with the Call the station button on okanaganradio.com and tell us.",
-  "Hit the Call the station button on okanaganradio.com and let us hear it.",
-  "Use the Call the station button on our website, okanaganradio.com, and tell us your answer.",
-  "Send us a call-in with the Call the station button on okanaganradio.com.",
+  "So pick a side and call in with the Call the station button on okanaganradio.com.",
+  "We want to hear it. Hit the Call the station button on okanaganradio.com and make your case.",
+  "Whose side are you on? Use the Call the station button on okanaganradio.com and tell us.",
+  "Settle it for us. Call in with the Call the station button on okanaganradio.com.",
 ];
 
 export type TopicScript = { turns: Turn[]; question: string };
@@ -43,7 +43,11 @@ export function parseTopicReply(raw: string, hostName = HOST_NAME, cohostName = 
 
 const CORNY_RE =
   /\b(pun intended|get it|ba dum|hilarious|so funny|lol|haha|cracking up|laugh out loud|you can't make this up|only in|what are the odds|talk about|literally|epic|iconic)\b/i;
-const MEAN_RE = /\b(stupid|idiot|dumb|ugly|loser|moron|pathetic|weirdo|freak)\b/i;
+// Punching down or swearing. Cheeky teasing of the situation is fine.
+const MEAN_RE =
+  /\b(stupid|idiots?|dumb|ugly|loser|moron|pathetic|weirdo|freak|fat|crazy|insane|psycho|creep)\b|\b(damn|hell no|crap|shit|fuck\w*|bitch|ass)\b/i;
+// Keep tragedy, crime and politics out of the banter too.
+const OFF_LIMITS_RE = /\b(died|death|killed|victim|murder\w*|election|vote for|liberal|conservative|ndp|trump|poilievre|carney|premier|minister)\b/i;
 
 export function topicProblems(
   reactions: Turn[],
@@ -56,19 +60,21 @@ export function topicProblems(
   if (reactions.length > TOPIC_MAX_REACTIONS) problems.push("too many reactions");
   for (const t of reactions) {
     if (wordsIn(t.text) > TOPIC_REACTION_MAX_WORDS) problems.push("long reaction");
-    if (/\?/.test(t.text)) problems.push("reaction is a question");
   }
   const q = question.trim();
   if (!/\?$/.test(q)) problems.push("question missing");
   if (wordsIn(q) < 5 || wordsIn(q) > 30) problems.push("question length");
   if ((q.match(/\?/g) ?? []).length > 1) problems.push("more than one question");
+  // Pick a side: the question offers two ways to see it.
+  if (!/\bor\b/i.test(q)) problems.push("question does not pick a side");
   const all = [...reactions.map((t) => t.text), q].join(" ");
   if (CORNY_RE.test(all)) problems.push("corny");
-  if (MEAN_RE.test(all)) problems.push("mean");
+  if (MEAN_RE.test(all)) problems.push("mean or swearing");
+  if (OFF_LIMITS_RE.test(all)) problems.push("off limits");
   if (FILLER_RE.test(all) || hasFluff(all)) problems.push("filler");
   if (/\b(call in|call-in|call the station|phone|website)\b/i.test(reactions.map((t) => t.text).join(" ") + " " + q)) problems.push("invitation in writer lines");
   if (/\b(song|songs|tune|track)\b/i.test(all)) problems.push("song reference");
-  if (/!/.test(all)) problems.push("hype");
+  if ((all.match(/!/g) ?? []).length > 3) problems.push("too much hype");
   if (new RegExp(ON_AIR_NAME, "i").test(all)) problems.push("station name");
   for (const s of splitSentences(all)) if (wordsIn(s) > 34) problems.push("long sentence");
   // Facts: numbers, names and dates must come from the story (the shared banter guard).
@@ -91,17 +97,18 @@ export function topicProblems(
 export function topicSystemPrompt(hostName = HOST_NAME, cohostName = COHOST_NAME) {
   const luke = shortName(hostName);
   const co = shortName(cohostName);
-  return "You write a short call-in topic segment for " + luke + " and " + co + ", the two hosts of " + ON_AIR_NAME + ", a country station in Kelowna, B.C. The story has ALREADY been read to listeners in full. Now the hosts react, then ask listeners a fun question.\n" +
+  const L = luke.toUpperCase();
+  const C = co.toUpperCase();
+  return "You write a short call-in topic segment for " + luke + " and " + co + ", the two hosts of " + ON_AIR_NAME + ", a country station in Kelowna, B.C. The story has ALREADY been read to listeners in full. Now the hosts react with energy and attitude, then ask listeners to pick a side.\n" +
     "Output:\n" +
-    "1 or 2 reaction lines, each starting \"" + luke.toUpperCase() + ":\" or \"" + co.toUpperCase() + ":\", " + luke.toUpperCase() + " first, alternating.\n" +
-    "Then one line starting \"QUESTION:\" with one fun question for listeners.\n" +
-    "REACTIONS: each is one or two short spoken sentences, under 24 words, that finds the genuinely funny or quirky side of what actually happened in the story. Grounded, dry, friendly, like two real radio hosts amused by a true story. Build on a detail from the STORY. Do not invent anything that happened, and do not put words in anyone's mouth.\n" +
-    "Style examples of good reaction lines (for tone only, do not reuse them): 'Christmas carols in a Jack Skellington costume is a bold mix of holidays.' / 'A library making a leg brace for a chicken is not something you hear every day.'\n" +
-  "Do not start lines with 'Who knew', 'Who would have thought' or 'Right?'. Do not use 'Talk about', 'holiday spirit', exclamation marks, or puns.\n" +
-  "QUESTION: one light, fun question listeners can answer from their own life or opinion, tied to the story (for example what they would do, or the best or worst of something). Not a yes/no question. Do not mention calling in; the invitation is added separately.\n" +
-    "Reactions are statements only: never put a question mark in a reaction, not even a rhetorical one like 'Who knew...?' or 'Right?'. Never name a month that is not in the STORY ('Christmas' is fine, 'December' is not unless the STORY says December).\n" +
-    "FACTS: use only the STORY. Do not add any number, date, name, place or detail that is not in it. Canadian English, contractions.\n" +
-    "If the story is not actually funny or quirky, output NONE.";
+    "2 or 3 reaction lines, each starting \"" + L + ":\" or \"" + C + ":\", " + L + " first, alternating.\n" +
+    "Then one line starting \"QUESTION:\" with one pick-a-side question for listeners.\n" +
+    "REACTIONS: high-energy morning-show banter. The hosts tease the story and playfully tease each other, and one of them gives a quick hot take or a mild, good-natured roast of the situation. Build on a detail that is actually in the STORY. A short rhetorical jab is fine (for example 'Seriously, " + co + "?'). Opinions and jokes can be the hosts' own; facts cannot. Each reaction is under 24 words.\n" +
+    "Style examples for tone only (do not reuse them): '" + L + ": A chicken in a custom leg brace. That bird is living better than me, " + co + ".' / '" + C + ": Honestly, I'd take the brace. You'd just complain about the colour.'\n" +
+    "QUESTION: a provocative pick-a-side question with two clear sides, joined by 'or', such as 'Is this guy a genius or should he be banned from the Costco?' Cheeky and opinionated. Do not mention calling in; the invitation is added separately.\n" +
+    "TONE LIMITS: cheeky, never cruel. No swearing, no insults aimed at a person, nothing about tragedy, crime victims or politics. No puns, no 'Talk about', no corny catchphrases.\n" +
+    "FACTS: use only the STORY. Do not add any number, date, name, place or detail that is not in it, and never name a month that is not in the STORY. Canadian English, contractions.\n" +
+    "If the story is not actually odd, ridiculous or funny, output NONE.";
 }
 
 export function topicUserPrompt(parts: TopicParts) {

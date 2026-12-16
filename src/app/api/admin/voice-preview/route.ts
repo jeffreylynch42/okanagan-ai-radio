@@ -11,7 +11,7 @@ import {
 // the MP3. It is never aired and nothing is saved, so voice samples need no deploy.
 // POST { "voice": "marin", "instructions": "...", "text": "...", "model": "gpt-4o-mini-tts" (optional) }
 export async function POST(request: Request) {
-  let body: { voice?: unknown; instructions?: unknown; text?: unknown; model?: unknown };
+  let body: { voice?: unknown; instructions?: unknown; text?: unknown; model?: unknown; stationPace?: unknown; speed?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -30,12 +30,14 @@ export async function POST(request: Request) {
   if (instructions.length > PREVIEW_MAX_INSTRUCTIONS) {
     return NextResponse.json({ error: `instructions are up to ${PREVIEW_MAX_INSTRUCTIONS} characters.` }, { status: 400 });
   }
+  const stationPace = body.stationPace === true;
+  const speed = typeof body.speed === "number" && body.speed >= 0.75 && body.speed <= 1.5 ? body.speed : undefined;
   if (model && !["gpt-4o-mini-tts", "tts-1", "tts-1-hd"].includes(model)) {
     return NextResponse.json({ error: "model must be gpt-4o-mini-tts, tts-1 or tts-1-hd." }, { status: 400 });
   }
   if (!reservePreview()) return NextResponse.json({ error: "Daily preview limit reached." }, { status: 429 });
   try {
-    const result = await renderVoicePreview({ voice, instructions, text, model: model || undefined });
+    const result = await renderVoicePreview({ voice, instructions, text, model: model || undefined, stationPace, speed });
     return new Response(new Uint8Array(result.audio), {
       headers: {
         "Content-Type": "audio/mpeg",

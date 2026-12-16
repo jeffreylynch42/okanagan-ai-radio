@@ -84,6 +84,7 @@ async function synthesizeCloud(text: string, target: string, voice: CloudVoice) 
   if (!response.ok) throw new Error(`tts ${response.status} ${voice.model}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   await writeFile(target, bytes);
+  await tightenPauses(target);
   await padLeadingSilence(target);
 }
 
@@ -168,12 +169,30 @@ async function cached(
 
 export type VoiceRole = "host" | "cohost";
 
+// Jeff (Dec 15 9 PM): "They talk a bit slow all the time." Every host voice runs at this speed,
+// on top of pace instructions, for an upbeat commercial-radio delivery. Override with TTS_SPEED.
+export const DEFAULT_HOST_SPEED = 1.15;
+// Added to whatever voice instructions are configured, so it applies even when they are set in env.
+export const PACE_INSTRUCTIONS =
+  " Delivery: energetic, quick, upbeat commercial radio pace, brisk and punchy, with no long pauses between sentences. Keep every word clear.";
+
+export function hostSpeed() {
+  const raw = Number(process.env.TTS_SPEED);
+  if (Number.isFinite(raw) && raw >= 0.75 && raw <= 1.5) return raw;
+  return DEFAULT_HOST_SPEED;
+}
+
+function withPace(instructions: string) {
+  return instructions.includes("commercial radio pace") ? instructions : instructions + PACE_INSTRUCTIONS;
+}
+
 function primaryVoice(role: VoiceRole = "host"): CloudVoice {
   const config = loadConfig();
+  const speed = hostSpeed();
   if (role === "cohost") {
-    return { model: config.ttsModel, voice: config.cohostVoice, instructions: config.cohostInstructions };
+    return { model: config.ttsModel, voice: config.cohostVoice, instructions: withPace(config.cohostInstructions), speed };
   }
-  return { model: config.ttsModel, voice: config.ttsVoice, instructions: config.ttsInstructions };
+  return { model: config.ttsModel, voice: config.ttsVoice, instructions: withPace(config.ttsInstructions), speed };
 }
 
 function fallbackVoice(): CloudVoice {
@@ -266,6 +285,7 @@ async function cloudClip(text: string, role: VoiceRole): Promise<string | null> 
   const config = loadConfig();
   const payload: Record<string, unknown> = { model: voice.model, voice: voice.voice, input: clean, response_format: "mp3" };
   if (voice.instructions && !voice.model.startsWith("tts-1")) payload.instructions = voice.instructions;
+  if (voice.speed && voice.speed !== 1) payload.speed = voice.speed;
   const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
     method: "POST",
     headers: { Authorization: `Bearer ${config.ttsApiKey}`, "Content-Type": "application/json" },
@@ -274,6 +294,7 @@ async function cloudClip(text: string, role: VoiceRole): Promise<string | null> 
   });
   if (!response.ok) throw new Error(`tts ${response.status} ${voice.model} ${voice.voice}`);
   await writeFile(file, Buffer.from(await response.arrayBuffer()));
+  await tightenPauses(file);
   return file;
 }
 
@@ -291,6 +312,32 @@ export async function measureLufs(file: string): Promise<number | null> {
     return Number.isFinite(value) && value > -70 ? value : null;
   } catch {
     return null;
+  }
+}
+
+// Longest pause kept inside a spoken clip. Longer gaps are shortened to this, never removed
+// entirely, and the start of the clip is never touched.
+export const MAX_INNER_PAUSE_S = 0.28;
+
+export async function tightenPauses(file: string) {
+  const tmp = file + ".tight.mp3";
+  try {
+    await exec(
+      ffmpegBin(),
+      [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-i", file,
+        "-af",
+        "silenceremove=start_periods=0:stop_periods=-1:stop_threshold=-45dB:stop_duration=" + MAX_INNER_PAUSE_S + ":stop_silence=" + MAX_INNER_PAUSE_S + ":detection=rms",
+        "-c:a", "libmp3lame", "-b:a", "128k",
+        tmp,
+      ],
+      { timeout: 25_000 },
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.error("[radio] could not tighten pauses", error);
+    await unlinkQuiet(tmp);
   }
 }
 
@@ -339,7 +386,7 @@ export async function joinTurns(files: string[], target: string, gapMs = DIALOGU
 
 function dialogueKey(turns: DialogueTurn[]) {
   const h = createHash("sha256");
-  h.update(`dialogue\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
+  h.update(`dialogue\nspeed${hostSpeed()}\npause${MAX_INNER_PAUSE_S}\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
   for (const t of turns) {
     const v = primaryVoice(t.role);
     h.update(`${v.model}\n${v.voice}\n${v.instructions}\n${t.text}\n`);
@@ -396,14 +443,18 @@ export function reservePreview() {
   return true;
 }
 
-export type VoicePreviewInput = { voice: string; instructions?: string; text: string; model?: string };
+export type VoicePreviewInput = { voice: string; instructions?: string; text: string; model?: string; speed?: number; stationPace?: boolean };
 
 export async function renderVoicePreview(input: VoicePreviewInput): Promise<{ audio: Buffer; lufs: number | null; durationMs: number }> {
   const config = loadConfig();
   if (!config.ttsApiKey) throw new Error("no tts key");
   const model = input.model?.trim() || config.ttsModel;
   const payload: Record<string, unknown> = { model, voice: input.voice, input: input.text, response_format: "mp3" };
-  if (input.instructions && !model.startsWith("tts-1")) payload.instructions = input.instructions;
+  // stationPace renders exactly as the station airs it now: pace instructions, host speed and tightened pauses.
+  const instructions = input.stationPace ? withPace(input.instructions ?? "") .trim() : input.instructions;
+  if (instructions && !model.startsWith("tts-1")) payload.instructions = instructions;
+  const speed = input.speed ?? (input.stationPace ? hostSpeed() : 1);
+  if (speed !== 1) payload.speed = speed;
   const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
     method: "POST",
     headers: { Authorization: `Bearer ${config.ttsApiKey}`, "Content-Type": "application/json" },
@@ -417,6 +468,7 @@ export async function renderVoicePreview(input: VoicePreviewInput): Promise<{ au
   const out = path.join(audioDir(), `preview-${stamp}.mp3`);
   try {
     await writeFile(raw, Buffer.from(await response.arrayBuffer()));
+    if (input.stationPace) await tightenPauses(raw);
     await joinTurns([raw], out);
     return { audio: await readFile(out), lufs: await measureLufs(out), durationMs: await durationMs(out) };
   } finally {

@@ -27,10 +27,19 @@ const chicken = {
 
 describe("quirky story selection", () => {
   it("accepts real stories with a funny premise", () => {
-    assert.ok(quirkScore(halloween) > 0);
+    // Worthy charity story: skipped since Jeff asked for odd, edgy stories (Dec 15 9 PM).
+    assert.equal(quirkScore(halloween), 0);
+    assert.ok(quirkScore({ ...halloween, summary: "A Kelowna woman is turning to Christmas carols and a Jack Skellington costume." }) > 0);
     assert.ok(quirkScore(chicken) > 0);
     assert.ok(quirkScore({ title: "Bear caught raiding bakery in Vernon", summary: "Staff found the bear eating doughnuts." }) > 0);
     assert.ok(quirkScore({ title: "Goose holds up traffic on Penticton street", summary: "" }) > 0);
+  });
+
+  it("skips worthy charity stories and boosts odd, chaotic ones", () => {
+    assert.equal(quirkScore({ title: "Kelowna students hold bake sale to raise money for charity", summary: "They dressed as chickens." }), 0);
+    const calm = quirkScore({ title: "Deer wanders through Vernon park", summary: "" });
+    const chaos = quirkScore({ title: "Deer causes chaos after wandering into Vernon store", summary: "" });
+    assert.ok(chaos > calm);
   });
 
   it("rejects serious, harmful, crime and political stories", () => {
@@ -84,36 +93,43 @@ describe("call-in topic script", () => {
   const parts = topicParts(halloween)!;
 
   it("parses reactions and the question", () => {
-    const parsed = parseTopicReply("LUKE: Christmas carols in a Jack Skellington costume is a bold mix of holidays.\nQUESTION: What's the oddest costume you've ever worn?");
+    const parsed = parseTopicReply("LUKE: Christmas carols in a Jack Skellington costume is a bold mix of holidays.\nQUESTION: Is this a bold Halloween move or a Christmas crime?");
     assert.ok(parsed);
     assert.equal(parsed!.reactions.length, 1);
     assert.equal(parsed!.reactions[0]!.speaker, "host");
-    assert.equal(parsed!.question, "What's the oddest costume you've ever worn?");
+    assert.equal(parsed!.question, "Is this a bold Halloween move or a Christmas crime?");
     assert.equal(parseTopicReply("LUKE: No question here."), null);
   });
 
   it("puts the story first, then reactions, then the question and the call-in invitation", () => {
     const reactions: Turn[] = [{ speaker: "host", text: "Christmas carols in a Jack Skellington costume is a bold mix of holidays." }];
-    const turns = buildTopicTurns(parts, reactions, "What's the oddest costume you've ever worn?", "cohost", 0);
+    const turns = buildTopicTurns(parts, reactions, "Is this a bold Halloween move or a Christmas crime?", "cohost", 0);
     assert.equal(turns[0]!.speaker, "cohost");
     assert.equal(turns[0]!.text, parts.read);
     const last = turns.at(-1)!;
-    assert.match(last.text, /oddest costume you've ever worn\?/);
+    assert.match(last.text, /Halloween move or a Christmas crime\?/);
     assert.ok(last.text.includes(CALLIN_INVITES[0]!));
     assert.match(last.text, /Call the station button/);
   });
 
   it("accepts grounded funny lines and a fun question", () => {
     const reactions: Turn[] = [{ speaker: "host", text: "Christmas carols in a Jack Skellington costume is a bold mix of holidays." }];
-    assert.deepEqual(topicProblems(reactions, "What's the oddest costume you've ever worn?", parts), []);
+    assert.deepEqual(topicProblems(reactions, "Is this a bold Halloween move or a Christmas crime?", parts), []);
   });
 
   it("rejects invented details, corny lines, mean lines and missing questions", () => {
     assert.ok(topicProblems([{ speaker: "host", text: "She practised for 47 days in a Batman costume." }], "What's your oddest costume?", parts).some((p) => /new/.test(p)));
     assert.ok(topicProblems([{ speaker: "host", text: "Talk about a spooky Christmas, pun intended." }], "What's your oddest costume?", parts).includes("corny"));
-    assert.ok(topicProblems([{ speaker: "host", text: "Only a weirdo would wear that." }], "What's your oddest costume?", parts).includes("mean"));
-    assert.ok(topicProblems([{ speaker: "host", text: "That is a bold mix of holidays." }], "Tell us your costume.", parts).includes("question missing"));
+    assert.ok(topicProblems([{ speaker: "host", text: "Only a weirdo would wear that." }], "Is this bold or a crime?", parts).includes("mean or swearing"));
+    assert.ok(topicProblems([{ speaker: "host", text: "That is a bold mix of holidays." }], "Tell us your costume?", parts).includes("question does not pick a side"));
     assert.ok(topicProblems([], "What's your oddest costume?", parts).includes("no reaction"));
+  });
+
+  it("allows cheeky questions and rhetorical jabs, but not swearing or politics", () => {
+    const q = "Is this a bold Halloween move or a Christmas crime?";
+    assert.deepEqual(topicProblems([{ speaker: "host", text: "Seriously, Jamie? Christmas carols in a Jack Skellington costume?" }, { speaker: "cohost", text: "Hey, I'd wear it. You'd be too scared, Luke." }], q, parts), []);
+    assert.ok(topicProblems([{ speaker: "host", text: "That's some crap timing." }], q, parts).includes("mean or swearing"));
+    assert.ok(topicProblems([{ speaker: "host", text: "A bold mix of holidays." }], "Is this bold or should the premier ban it?", parts).some((p) => p === "off limits" || /^new/.test(p)));
   });
 
   it("invites listeners through the Call the station button on the website", () => {

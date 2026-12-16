@@ -13,14 +13,14 @@ export const VOTE_REMINDER_MIN_GAP_MS = 45 * 60_000;
 export const VOTE_REMINDER_MAX_GAP_MS = 60 * 60_000;
 
 export const VOTE_REMINDER_LINES: readonly string[] = [
-  "If you like this one, give it a thumbs up on the site, okanaganradio.com. And if it's not for you, the thumbs down is right there too.",
-  "Quick one before this song: you can rate it on okanaganradio.com with a thumbs up or a thumbs down. It helps us pick what plays.",
-  "Tell us what you think of this one. Tap thumbs up or thumbs down on okanaganradio.com.",
-  "Got an opinion on this song? Give it a thumbs up or a thumbs down on the website, okanaganradio.com.",
-  "If this one's a keeper, hit the thumbs up on okanaganradio.com. If not, give it a thumbs down.",
-  "You can vote on the songs you hear, right on okanaganradio.com. Thumbs up if you like this one, thumbs down if you don't.",
-  "While this one's playing, why not give it a thumbs up or a thumbs down on okanaganradio.com?",
-  "Here's a song you can weigh in on. Thumbs up or thumbs down, on okanaganradio.com.",
+  "Love this one or can't stand it? Don't just sit there, hit thumbs up or thumbs down on okanaganradio.com. You decide what plays more.",
+  "Here's the deal: if this song's a banger, smash that thumbs up on okanaganradio.com. If it's a dud, give it the thumbs down. Be honest.",
+  "You've got an opinion, we know you do. Thumbs up or thumbs down on this one, right on okanaganradio.com. Make it count.",
+  "Time to be the judge. Thumbs up if this one's a keeper, thumbs down if you'd rather skip it, on okanaganradio.com.",
+  "Don't keep it to yourself. Give this song a thumbs up or a thumbs down on okanaganradio.com, and we'll take the hint.",
+  "Keeper or skipper? Tell us with a thumbs up or a thumbs down on okanaganradio.com.",
+  "Your vote runs this station. Thumbs up or thumbs down on this one at okanaganradio.com, and don't be shy about it.",
+  "Quick, before the chorus hits: thumbs up or thumbs down on this song, on okanaganradio.com. Pick one.",
 ];
 
 export type VoteReminderState = { lastSaidAt: number | null; lastIndex: number | null };
