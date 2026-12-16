@@ -539,9 +539,12 @@ function TrackVarietyEditor({
 }) {
   const [value, setValue] = useState<TrackVariety>(track.variety ?? {});
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // Reset the form when the saved track changes (React's "adjust state while rendering" pattern).
+  const [shownFrom, setShownFrom] = useState(track.variety);
+  if (shownFrom !== track.variety) {
+    setShownFrom(track.variety);
     setValue(track.variety ?? {});
-  }, [track.id, track.variety]);
+  }
 
   async function save() {
     setBusy(true);

@@ -6,6 +6,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { HOST_NAME } from "@/lib/config";
 import type { PublicSegment, PublicState } from "@/lib/types";
 import { CastButton, endCastSession } from "@/components/cast-button";
+import { DownloadApp } from "@/components/download-app";
 import { SongVote } from "@/components/song-vote";
 import { CallIn } from "@/components/call-in";
 import { Button } from "@/components/ui/button";
@@ -737,6 +738,7 @@ export function StationApp() {
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
               Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.
             </p>
+            <DownloadApp />
           </div>
           <div className="shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
             {clock}
