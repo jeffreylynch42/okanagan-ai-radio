@@ -13,6 +13,7 @@ import { reviewSubmission } from "@/lib/review";
 import { researchTopic } from "@/lib/research";
 import { emptyBag, songFamily, takeFromBag, type TrackBag } from "@/lib/rotation";
 import { resolveVariety, type TrackVariety } from "@/lib/variety";
+import { listSongVotes } from "@/lib/votes";
 import {
   cleanDescription,
   mentionsHost,
@@ -653,7 +654,13 @@ class Station {
     const byId = new Map(tracks.map((track) => [track.id, track]));
     let pool = tracks.map((track) => ({ ...track, variety: resolveVariety(track) }));
     for (let attempt = 0; attempt < tracks.length && pool.length; attempt += 1) {
-      const picked = takeFromBag(pool, this.bag, this.recentSongFamilies, this.recentVarieties);
+      let nets: Map<string, number> | undefined;
+      try {
+        nets = new Map((await listSongVotes()).map((song) => [song.id, song.net]));
+      } catch {
+        nets = undefined; // Votes unavailable: fall back to the plain even rotation.
+      }
+      const picked = takeFromBag(pool, this.bag, this.recentSongFamilies, this.recentVarieties, nets);
       if (!picked) break;
       this.bag = picked.bag;
       const track = byId.get(picked.id)!;
