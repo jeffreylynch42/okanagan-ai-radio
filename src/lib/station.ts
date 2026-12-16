@@ -35,6 +35,16 @@ import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagl
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
 import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
+import {
+  loadVoteReminderState,
+  pickVoteReminderLine,
+  saveVoteReminderState,
+  voteReminderDue,
+  type VoteReminderState,
+} from "@/lib/vote-reminder";
+import { fetchQuirkyStories, storyUsed, topicParts, usedMark } from "@/lib/quirky";
+import { writeTopicSegment } from "@/lib/callin-topic";
+import { loadTopicState, saveTopicState, topicDue, TOPIC_RETRY_MS, type TopicState } from "@/lib/callin-topic-state";
 import type { ContentBrief, Story, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
 import { startListening, stopListening, type SessionEvent } from "@/lib/listeners";
@@ -147,6 +157,12 @@ class Station {
   private updateCount = 0;
   private duoCount = 0;
   private introCount = 0;
+  // Vote reminders: when one last aired and which line it was (persisted in vote-reminder.json).
+  private voteReminder: VoteReminderState = loadVoteReminderState();
+  // Call-in topic segments: last aired time and stories already used (persisted in callin-topic.json).
+  private topicState: TopicState = loadTopicState();
+  private topicLastTryAt = 0;
+  private topicInviteIndex = 0;
 
 
   start() {
@@ -460,7 +476,14 @@ class Station {
         this.segments.push(this.rememberSong(slot.choice, base));
         return;
       }
-      const script = this.composeIntroScript(slot.choice);
+      let script = this.composeIntroScript(slot.choice);
+      // Now and then the intro also asks listeners to vote on the song (thumbs up or down).
+      let voteReminderIndex: number | null = null;
+      if (slot.choice.origin === "library" && voteReminderDue(this.voteReminder.lastSaidAt, Math.max(base, now))) {
+        const line = pickVoteReminderLine(this.voteReminder.lastIndex);
+        script = (script + " " + line.text).trim();
+        voteReminderIndex = line.index;
+      }
       const introMs = estimateSpeechMs(script);
       const songStart = base + introMs;
       if (songStart <= now) {
@@ -471,6 +494,11 @@ class Station {
         return;
       }
       const intro = await this.introSegment(slot.choice, Math.max(base, now), script);
+      if (voteReminderIndex !== null && intro.audioUrl) {
+        this.voteReminder = { lastSaidAt: intro.startTime, lastIndex: voteReminderIndex };
+        void saveVoteReminderState(this.voteReminder);
+        console.log("[radio] vote reminder in song intro");
+      }
       this.noteHostScript(script);
       this.segments.push(intro);
       this.segments.push(this.rememberSong(slot.choice, intro.startTime + intro.durationMs));
@@ -487,6 +515,17 @@ class Station {
       return;
     }
     const start = Math.max(base, now);
+    if (slot.topic === "update" && this.topicSegmentDue(start)) {
+      const topic = await this.topicSegment(start).catch((error: unknown) => {
+        console.error("[radio] call-in topic failed", error);
+        return null;
+      });
+      if (topic) {
+        this.segments.push(topic);
+        console.log("[radio] call-in topic " + Math.round(topic.durationMs / 1000) + "s");
+        return;
+      }
+    }
     try {
       const talk = await this.talkSegment(slot.topic, start);
       this.segments.push(talk);
@@ -1043,6 +1082,97 @@ class Station {
       return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra, trace };
     }
     return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, trace, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+  }
+
+  private topicSegmentDue(at: number) {
+    if (!loadConfig().banterEnabled) return false;
+    if (this.topicLastTryAt && Date.now() - this.topicLastTryAt < TOPIC_RETRY_MS) return false;
+    return topicDue(this.topicState.lastAiredAt, at);
+  }
+
+  // Picks a fresh, unused, funny real story and writes the segment. Null means skip: the normal
+  // host break airs instead.
+  private async buildTopic(options: { index?: number }) {
+    const stories = (await fetchQuirkyStories()).filter((story) => !storyUsed(story, this.topicState.used));
+    const reasons: string[] = [];
+    const order = options.index != null ? stories.slice(options.index, options.index + 1) : stories.slice(0, 3);
+    for (const story of order) {
+      const parts = topicParts(story);
+      if (!parts) {
+        reasons.push(story.title + ": unreadable");
+        continue;
+      }
+      const written = await writeTopicSegment(parts, { inviteIndex: this.topicInviteIndex });
+      if (!written.ok) {
+        reasons.push(story.title + ": " + written.reason);
+        continue;
+      }
+      return { story, parts, turns: written.script.turns, question: written.script.question, candidates: stories.map((s) => s.title), reasons };
+    }
+    return { story: null, parts: null, turns: [], question: "", reasons, candidates: stories.map((s) => s.title) };
+  }
+
+  private async topicSegment(startTime: number): Promise<Segment | null> {
+    this.topicLastTryAt = Date.now();
+    const built = await this.buildTopic({});
+    if (!built.story) {
+      console.log("[radio] call-in topic skipped (" + (built.reasons.join("; ") || "no funny real story available") + ")");
+      return null;
+    }
+    const config = loadConfig();
+    // Jamie's tagline only when it is due, as in every other segment.
+    const tagline = taglineDue(this.taglineLastSaid, startTime, config.timezone);
+    const turns = withCohostOpener<Turn>(built.turns, tagline);
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    if (!audio) {
+      console.log("[radio] call-in topic skipped (voice failed)");
+      return null;
+    }
+    if (tagline) this.recordTagline(startTime);
+    this.topicInviteIndex += 1;
+    this.topicState = {
+      lastAiredAt: startTime,
+      used: [...this.topicState.used, usedMark(built.story, startTime)],
+    };
+    void saveTopicState(this.topicState);
+    this.duoCount += 1;
+    this.lastEngine = audio.engine;
+    return {
+      id: randomUUID(),
+      kind: "talk",
+      topic: "callin-topic",
+      title: "Call-in topic: " + built.story.title,
+      script: banterScript(turns, config.hostName, config.cohostName),
+      audioUrl: audio.url,
+      startTime,
+      durationMs: audio.durationMs,
+      track: null,
+      stories: built.story.url ? [{ title: built.story.title, url: built.story.url, source: built.story.source }] : [],
+      request: null,
+    };
+  }
+
+  // Admin check: write and render one call-in topic segment without airing it or marking the
+  // story used. "index" picks the nth current candidate.
+  async previewTopic(options: { index?: number } = {}) {
+    const built = await this.buildTopic({ index: options.index });
+    if (!built.story || !built.parts) return { ok: false as const, reason: built.reasons.join("; ") || "no funny real story available", candidates: built.candidates };
+    const config = loadConfig();
+    const turns = withCohostOpener<Turn>(built.turns, false);
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    return {
+      ok: Boolean(audio),
+      story: { title: built.story.title, url: built.story.url, source: built.story.source, region: built.story.region },
+      candidates: built.candidates,
+      reasons: built.reasons,
+      read: built.parts.read,
+      extra: built.parts.extra,
+      question: built.question,
+      turns,
+      script: banterScript(turns, config.hostName, config.cohostName),
+      audioUrl: audio?.url ?? null,
+      durationMs: audio?.durationMs ?? null,
+    };
   }
 
   // Decides whether Jamie's tagline is due for a segment at `at` and, if so, records it now so it
