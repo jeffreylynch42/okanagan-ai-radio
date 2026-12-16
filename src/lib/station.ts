@@ -1085,6 +1085,9 @@ class Station {
   }
 
   private topicSegmentDue(at: number) {
+    // Switched off (Jeff, Dec 15 9 PM: "that call in sucks") until he approves a reworked sample.
+    // Set CALLIN_TOPIC_ENABLED=1 to turn it back on. The admin preview still works.
+    if (process.env.CALLIN_TOPIC_ENABLED !== "1") return false;
     if (!loadConfig().banterEnabled) return false;
     if (this.topicLastTryAt && Date.now() - this.topicLastTryAt < TOPIC_RETRY_MS) return false;
     return topicDue(this.topicState.lastAiredAt, at);
