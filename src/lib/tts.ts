@@ -171,7 +171,7 @@ export type VoiceRole = "host" | "cohost";
 
 // Jeff (Dec 15 9 PM): "They talk a bit slow all the time." Every host voice runs at this speed,
 // on top of pace instructions, for an upbeat commercial-radio delivery. Override with TTS_SPEED.
-export const DEFAULT_HOST_SPEED = 1.15;
+export const DEFAULT_HOST_SPEED = 1.2;
 // Added to whatever voice instructions are configured, so it applies even when they are set in env.
 export const PACE_INSTRUCTIONS =
   " Delivery: energetic, quick, upbeat commercial radio pace, brisk and punchy, with no long pauses between sentences. Keep every word clear.";
