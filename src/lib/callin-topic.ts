@@ -96,7 +96,9 @@ export function topicSystemPrompt(hostName = HOST_NAME, cohostName = COHOST_NAME
     "1 or 2 reaction lines, each starting \"" + luke.toUpperCase() + ":\" or \"" + co.toUpperCase() + ":\", " + luke.toUpperCase() + " first, alternating.\n" +
     "Then one line starting \"QUESTION:\" with one fun question for listeners.\n" +
     "REACTIONS: each is one or two short spoken sentences, under 24 words, that finds the genuinely funny or quirky side of what actually happened in the story. Grounded, dry, friendly, like two real radio hosts amused by a true story. Build on a detail from the STORY. Do not invent anything that happened, and do not put words in anyone's mouth.\n" +
-    "QUESTION: one light, fun question listeners can answer from their own life or opinion, tied to the story (for example what they would do, or the best or worst of something). Not a yes/no question. Do not mention calling in; the invitation is added separately.\n" +
+    "Style examples of good reaction lines (for tone only, do not reuse them): 'Christmas carols in a Jack Skellington costume is a bold mix of holidays.' / 'A library making a leg brace for a chicken is not something you hear every day.'\n" +
+  "Do not start lines with 'Who knew', 'Who would have thought' or 'Right?'. Do not use 'Talk about', 'holiday spirit', exclamation marks, or puns.\n" +
+  "QUESTION: one light, fun question listeners can answer from their own life or opinion, tied to the story (for example what they would do, or the best or worst of something). Not a yes/no question. Do not mention calling in; the invitation is added separately.\n" +
     "Reactions are statements only: never put a question mark in a reaction, not even a rhetorical one like 'Who knew...?' or 'Right?'. Never name a month that is not in the STORY ('Christmas' is fine, 'December' is not unless the STORY says December).\n" +
     "FACTS: use only the STORY. Do not add any number, date, name, place or detail that is not in it. Canadian English, contractions.\n" +
     "If the story is not actually funny or quirky, output NONE.";
