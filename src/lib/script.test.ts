@@ -16,6 +16,7 @@ import {
   writeNewsScript,
   writeWeatherScript,
   writeRequestScript,
+  writeRequestReadout,
   hasFluff,
   normalizeRequestText,
 } from "./script";
@@ -174,6 +175,29 @@ describe("request copy", () => {
     assert.match(script ?? "", /Westside Road is closed at Gellatly/);
     assert.match(script ?? "", /DriveBC/);
     assert.doesNotMatch(script ?? "", /I checked|I won't guess|confirmed brief/i);
+  });
+});
+
+describe("request readout", () => {
+  it("reads a listener message on air when there is no confirmed fact, instead of dropping it", () => {
+    const base = {
+      ...ctx,
+      brief: { ...brief, weather: null },
+      request: { name: "Dave", text: "shout out to my buddy Sam, hope you are having a good day", notes: [] },
+    };
+    assert.equal(writeRequestScript(base), null);
+    const script = writeRequestReadout(base);
+    assert.match(script ?? "", /A message from Dave/);
+    assert.match(script ?? "", /shout out to my buddy Sam, hope you are having a good day\./i);
+    assert.doesNotMatch(script ?? "", /won't guess|checked|don't have/i);
+  });
+
+  it("reads an unnamed listener message and keeps its own ending punctuation", () => {
+    const script = writeRequestReadout({
+      ...ctx,
+      request: { name: "A listener", text: "hey guys play something fun tonight!", notes: [] },
+    });
+    assert.match(script ?? "", /A message from A listener: Hey guys play something fun tonight!$/);
   });
 });
 

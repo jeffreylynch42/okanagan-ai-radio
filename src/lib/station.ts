@@ -22,6 +22,7 @@ import {
   shouldMentionHost,
   writeFallbackIntro,
   writeLibraryIntro,
+  writeRequestReadout,
   writeRequestScript,
   writeTalk,
   type BanterTheme,
@@ -116,6 +117,10 @@ function statePath() {
   return path.join(path.dirname(libraryRoot()), "schedule.json");
 }
 
+function requestsPath() {
+  return path.join(path.dirname(libraryRoot()), "requests.json");
+}
+
 type ListenerRequest = {
   id: string;
   name: string;
@@ -145,6 +150,7 @@ class Station {
   // When Jamie last said her tagline on air (persisted in jamie-tagline.json).
   private taglineLastSaid: number | null = loadTaglineLastSaid();
   private requests: ListenerRequest[] = [];
+  private requestsChain: Promise<unknown> = Promise.resolve();
   private recent: ListenerRequest[] = [];
   private hits = new Map<string, number[]>();
   private listeners = new Map<string, number>();
@@ -263,9 +269,15 @@ class Station {
   private load() {
     try {
       const file = statePath();
-      if (!existsSync(file)) return;
+      if (!existsSync(file)) {
+        this.restoreRequests([]);
+        return;
+      }
       const saved = JSON.parse(readFileSync(file, "utf8")) as Persisted;
-      if (saved.v !== 1 || !Array.isArray(saved.segments)) return;
+      if (saved.v !== 1 || !Array.isArray(saved.segments)) {
+        this.restoreRequests([]);
+        return;
+      }
       const now = Date.now();
       const kept: Segment[] = [];
       for (const segment of saved.segments) {
@@ -287,10 +299,46 @@ class Station {
       this.fallbackIndex = saved.fallbackIndex ?? 0;
       this.aired = loadAired();
       if (saved.lastSongTitle) this.aired.lastSongTitle = saved.lastSongTitle;
+      this.restoreRequests(kept);
       console.log(`[radio] schedule restored: ${kept.length} segments, runs to ${new Date(this.scheduledUntil()).toISOString()}`);
     } catch (error) {
       console.error("[radio] could not restore schedule", error);
+      this.restoreRequests([]);
     }
+  }
+
+  // Typed "Ask the host" messages live on the persistent disk, so a restart or deploy does not lose them.
+  private restoreRequests(kept: Segment[]) {
+    try {
+      const file = requestsPath();
+      if (!existsSync(file)) return;
+      const saved = JSON.parse(readFileSync(file, "utf8")) as { requests?: ListenerRequest[] };
+      if (!Array.isArray(saved.requests)) return;
+      const scheduled = new Set(kept.filter((segment) => segment.request).map((segment) => segment.request!.id));
+      this.requests = saved.requests
+        .filter((item) => item && typeof item.id === "string" && typeof item.text === "string")
+        .filter((item) => item.status === "queued" || item.status === "on-air")
+        // A message booked into a break that did not survive the restart goes back in line.
+        .map((item) => (item.status === "on-air" && !scheduled.has(item.id) ? { ...item, status: "queued" as const } : item))
+        .filter((item) => item.status === "queued" || scheduled.has(item.id));
+    } catch (error) {
+      console.error("[radio] could not restore requests", error);
+    }
+  }
+
+  private saveRequests() {
+    const body = JSON.stringify({
+      requests: this.requests.filter((item) => item.status === "queued" || item.status === "on-air"),
+    });
+    this.requestsChain = this.requestsChain.then(async () => {
+      try {
+        mkdirSync(path.dirname(requestsPath()), { recursive: true });
+        await writeFile(`${requestsPath()}.tmp`, body);
+        await rename(`${requestsPath()}.tmp`, requestsPath());
+      } catch (error) {
+        console.error("[radio] could not save requests", error);
+      }
+    });
   }
 
   private schedulePersist() {
@@ -391,6 +439,7 @@ class Station {
         status: "queued",
       };
       this.requests.push(item);
+      this.saveRequests();
       this.hits.set(key, [...times, item.createdAt].slice(-20));
       return {
         status: 201,
@@ -874,12 +923,11 @@ class Station {
           .map((note) => ({ title: note.text, url: note.url!, source: note.source }));
       }
     }
+    // No confirmed fact for this message: read the listener's words on air instead of dropping it.
+    let readout = false;
     if (active === "request" && request && !writeRequestScript(ctx)) {
-      this.dismissRequest(request.id);
-      request = null;
+      readout = true;
       stories = [];
-      active = "update";
-      ctx.request = undefined;
     }
     if (active === "update" && !stationSettingsModule().getStationSettings().localUpdatesEnabled) active = "banter";
     ctx.mentionHost = shouldMentionHost(this.lastHostMentioned);
@@ -937,7 +985,7 @@ class Station {
           source: story.source,
         }));
       }
-      draft = writeTalk(active, ctx);
+      draft = readout && active === "request" ? (writeRequestReadout(ctx) ?? writeTalk(active, ctx)) : writeTalk(active, ctx);
       const titles: Record<Exclude<TalkTopic, "update">, string> = {
         id: config.stationName,
         weather: `${config.city} weather`,
@@ -961,7 +1009,10 @@ class Station {
     if (duo) {
       if (request) {
         const queued = this.requests.find((item) => item.id === request.id);
-        if (queued) queued.status = "on-air";
+        if (queued) {
+        queued.status = "on-air";
+        this.saveRequests();
+      }
       }
       return {
         id: randomUUID(),
@@ -982,12 +1033,17 @@ class Station {
       const longer = longerNewsSource(draft, updateStories);
       if (longer !== draft && breakProblems(longer).length === 0) draft = longer;
     }
-    const rewritten = active === "id" || active === "update" ? { text: draft } : await maybeRewrite(draft);
+    // Listener messages are spoken as drafted, so the rewrite never drops what the listener wrote.
+    const rewritten =
+      active === "id" || active === "update" || active === "request" ? { text: draft } : await maybeRewrite(draft);
     this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
     const spoken = await this.speak(rewritten.text);
     if (request) {
       const queued = this.requests.find((item) => item.id === request.id);
-      if (queued) queued.status = "on-air";
+      if (queued) {
+        queued.status = "on-air";
+        this.saveRequests();
+      }
     }
     return {
       id: randomUUID(),
@@ -1250,15 +1306,12 @@ class Station {
     this.segments = this.segments.filter((segment) => segment.startTime + segment.durationMs > now - 30_000);
   }
 
-  private dismissRequest(id: string) {
-    this.requests = this.requests.filter((item) => item.id !== id);
-  }
-
   private completeRequest(id: string) {
     const index = this.requests.findIndex((item) => item.id === id && item.status === "on-air");
     if (index < 0) return;
     const [item] = this.requests.splice(index, 1);
     if (!item) return;
+    this.saveRequests();
     item.status = "played";
     this.recent.unshift(item);
     this.recent = this.recent.slice(0, 6);

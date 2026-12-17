@@ -378,6 +378,21 @@ export function writeRequestScript(ctx: ScriptContext) {
   return hasFluff(line) ? null : line;
 }
 
+/**
+ * A listener message the hosts have no confirmed local fact for (a shout-out, a hello, a question
+ * about something outside the news). It still goes on the air: the hosts read what the listener
+ * wrote, without adding any facts.
+ */
+export function writeRequestReadout(ctx: ScriptContext) {
+  const request = ctx.request;
+  if (!request) return null;
+  const who = request.name === "A listener" ? "A listener" : request.name;
+  let said = normalizeRequestText(request.text);
+  if (!said) return null;
+  if (!/[.!?]$/.test(said)) said += ".";
+  return `${stationOpen(ctx)} A message from ${who}: ${said}`;
+}
+
 export function writeTalk(topic: "id" | "weather" | "news" | "events" | "banter" | "request", ctx: ScriptContext) {
   switch (topic) {
     case "id":

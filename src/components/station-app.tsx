@@ -668,11 +668,18 @@ export function StationApp() {
     setSending(true);
     setRequestError(null);
     setRequestNote(null);
-    const response = await fetch("/api/requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: requestText, name: requestName }),
-    });
+    let response: Response;
+    try {
+      response = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: requestText, name: requestName }),
+      });
+    } catch {
+      setSending(false);
+      setRequestError("We couldn't reach the station. Your message is still here, so try Send again.");
+      return;
+    }
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     setSending(false);
     if (!response.ok) {
