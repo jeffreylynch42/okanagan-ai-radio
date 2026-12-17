@@ -8,7 +8,6 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { rename, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { loadEnvConfig } from "@/lib/config";
-import { libraryRoot } from "@/lib/library";
 import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
 
 export const SETTINGS_VOICES = [
@@ -62,8 +61,12 @@ export type SettingsOverrides = {
   localUpdatesEnabled?: boolean;
 };
 
+// Same folder as libraryRoot() (beside the song library), computed without loadConfig(): loadConfig
+// applies these settings, so calling it from here would recurse.
 export function settingsPath() {
-  return path.join(path.dirname(libraryRoot()), "station-settings.json");
+  const configured = process.env.LIBRARY_DIR?.trim();
+  const root = path.resolve(configured || path.join(process.cwd(), "data", "library"));
+  return path.join(path.dirname(root), "station-settings.json");
 }
 
 let cached: { file: string; mtimeMs: number; size: number; overrides: SettingsOverrides; updatedAt: number | null } | null =

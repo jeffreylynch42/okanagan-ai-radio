@@ -162,3 +162,13 @@ describe("station settings", () => {
     await resetStationSettings();
   });
 });
+
+describe("station settings path", () => {
+  it("does not recurse through loadConfig and sits beside the library", async () => {
+    const { libraryRoot } = await import("./library");
+    assert.equal(path.dirname(settingsPath()), path.dirname(libraryRoot()));
+    const started = Date.now();
+    for (let i = 0; i < 2000; i += 1) loadConfig();
+    assert.ok(Date.now() - started < 2000, `loadConfig too slow: ${Date.now() - started}ms`);
+  });
+});
