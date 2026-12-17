@@ -46,13 +46,13 @@ describe("station settings", () => {
     assert.equal(settings.cohost.voice, env.cohostVoice);
     assert.equal(settings.host.voiceStyle, env.ttsInstructions);
     assert.equal(settings.cohost.voiceStyle, env.cohostInstructions);
-    assert.equal(settings.hostSpeed, 1.2);
+    assert.equal(settings.hostSpeed, 1.08);
     assert.equal(settings.extraDirections, "");
     assert.equal(settings.callinTopicsEnabled, false);
     assert.equal(settings.voteRemindersEnabled, true);
     assert.equal(settings.localUpdatesEnabled, true);
     assert.deepEqual(loadConfig(), env);
-    assert.equal(hostSpeed(), 1.2);
+    assert.equal(hostSpeed(), 1.08);
     assert.equal(writerDirections(), "");
     assert.equal(cohostOpener(), "What's up, Kelowna? It's your girl Jamie.");
   });
@@ -158,7 +158,7 @@ describe("station settings", () => {
     const settings = getStationSettings();
     assert.equal(settings.host.name, "Jeff");
     assert.equal(settings.host.voice, defaultStationSettings().host.voice);
-    assert.equal(settings.hostSpeed, 1.2);
+    assert.equal(settings.hostSpeed, 1.08);
     await resetStationSettings();
   });
 });

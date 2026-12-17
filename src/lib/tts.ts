@@ -61,7 +61,7 @@ async function durationMs(file: string) {
   return Math.round(seconds * 1000);
 }
 
-type CloudVoice = { model: string; voice: string; instructions: string; speed?: number };
+type CloudVoice = { model: string; voice: string; instructions: string; speed?: number; pitch?: number };
 
 async function synthesizeCloud(text: string, target: string, voice: CloudVoice) {
   const config = loadConfig();
@@ -86,6 +86,7 @@ async function synthesizeCloud(text: string, target: string, voice: CloudVoice) 
   const bytes = Buffer.from(await response.arrayBuffer());
   await writeFile(target, bytes);
   await tightenPauses(target);
+  await shiftPitch(target, voice.pitch ?? 1);
   await padLeadingSilence(target);
 }
 
@@ -172,9 +173,10 @@ export type VoiceRole = "host" | "cohost";
 
 export { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
 import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
+import { INNER_PAUSE_KEEP_S, INNER_PAUSE_TRIGGER_S, lineVariation, pitchFilter } from "@/lib/voice-human";
 // Added to whatever voice instructions are configured, so it applies even when they are set in env.
 export const PACE_INSTRUCTIONS =
-  " Delivery: energetic, quick, upbeat commercial radio pace, brisk and punchy, with no long pauses between sentences. Keep every word clear.";
+  " Delivery: upbeat, friendly commercial radio pace, natural and conversational, with natural breaths and subtle pitch inflection. Keep every word clear.";
 
 export function hostSpeed() {
   try {
@@ -188,17 +190,28 @@ export function hostSpeed() {
   }
 }
 
+// Instructions before the per-line delivery nudge, so the cache key stays stable.
+function baseInstructions(role: VoiceRole, voice: CloudVoice) {
+  const config = loadConfig();
+  if (voice.model !== config.ttsModel) return voice.instructions;
+  return withPace(role === "cohost" ? config.cohostInstructions : config.ttsInstructions);
+}
+
 function withPace(instructions: string) {
   return instructions.includes("commercial radio pace") ? instructions : instructions + PACE_INSTRUCTIONS;
 }
 
-function primaryVoice(role: VoiceRole = "host"): CloudVoice {
+function primaryVoice(role: VoiceRole = "host", text = ""): CloudVoice & { pitch: number } {
   const config = loadConfig();
-  const speed = hostSpeed();
-  if (role === "cohost") {
-    return { model: config.ttsModel, voice: config.cohostVoice, instructions: withPace(config.cohostInstructions), speed };
-  }
-  return { model: config.ttsModel, voice: config.ttsVoice, instructions: withPace(config.ttsInstructions), speed };
+  const variation = lineVariation(hostSpeed(), text);
+  const base = role === "cohost" ? config.cohostInstructions : config.ttsInstructions;
+  return {
+    model: config.ttsModel,
+    voice: role === "cohost" ? config.cohostVoice : config.ttsVoice,
+    instructions: withPace(base) + variation.nudge,
+    speed: variation.speed,
+    pitch: variation.pitch,
+  };
 }
 
 function fallbackVoice(): CloudVoice {
@@ -211,10 +224,10 @@ export async function synthesize(text: string, role: VoiceRole = "host"): Promis
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 1800);
   if (!clean) return null;
   if (config.ttsApiKey) {
-    const tries = [primaryVoice(role)];
+    const tries: CloudVoice[] = [primaryVoice(role, clean)];
     if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
     for (const voice of tries) {
-      const hash = cacheKey("cloud", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
+      const hash = cacheKey("cloud-human1", voice.model, voice.voice, baseInstructions(role, voice), clean, hostSpeed());
       const hit = await cached(hash, "cloud").catch(() => null);
       if (hit) return hit;
       try {
@@ -280,11 +293,11 @@ const TAIL_KEEP_S = 0.06;
 export type DialogueTurn = { role: VoiceRole; text: string };
 
 async function cloudClip(text: string, role: VoiceRole): Promise<string | null> {
-  const voice = primaryVoice(role);
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
+  const voice = primaryVoice(role, clean);
   if (!clean) return null;
   // Raw clips, without the station lead-in pad; the joined file gets one pad at the very start.
-  const hash = cacheKey("cloud-raw", voice.model, voice.voice, voice.instructions, clean, voice.speed ?? 1);
+  const hash = cacheKey("cloud-raw-human1", voice.model, voice.voice, baseInstructions(role, voice), clean, hostSpeed());
   const file = path.join(audioDir(), `turn-${hash}.mp3`);
   if (await exists(file)) return file;
   await mkdir(audioDir(), { recursive: true });
@@ -301,6 +314,7 @@ async function cloudClip(text: string, role: VoiceRole): Promise<string | null> 
   if (!response.ok) throw new Error(`tts ${response.status} ${voice.model} ${voice.voice}`);
   await writeFile(file, Buffer.from(await response.arrayBuffer()));
   await tightenPauses(file);
+  await shiftPitch(file, voice.pitch);
   return file;
 }
 
@@ -321,9 +335,29 @@ export async function measureLufs(file: string): Promise<number | null> {
   }
 }
 
+// Gentle per-line pitch shift that keeps the tempo. Never touches the lead-in, which is added later.
+async function shiftPitch(file: string, factor: number) {
+  try {
+    const sampleRate = (await parseFile(file)).format.sampleRate || 24000;
+    const filter = pitchFilter(factor, sampleRate);
+    if (!filter) return;
+    const tmp = file + ".pitch.mp3";
+    await exec(
+      ffmpegBin(),
+      ["-y", "-hide_banner", "-loglevel", "error", "-i", file, "-af", filter, "-c:a", "libmp3lame", "-b:a", "128k", tmp],
+      { timeout: 25_000 },
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.error("[radio] could not shift pitch", error);
+    await unlinkQuiet(file + ".pitch.mp3");
+  }
+}
+
 // Longest pause kept inside a spoken clip. Longer gaps are shortened to this, never removed
 // entirely, and the start of the clip is never touched.
-export const MAX_INNER_PAUSE_S = 0.28;
+export const MAX_INNER_PAUSE_S = INNER_PAUSE_KEEP_S;
+export const INNER_PAUSE_OVER_S = INNER_PAUSE_TRIGGER_S;
 
 export async function tightenPauses(file: string) {
   const tmp = file + ".tight.mp3";
@@ -334,7 +368,7 @@ export async function tightenPauses(file: string) {
         "-y", "-hide_banner", "-loglevel", "error",
         "-i", file,
         "-af",
-        "silenceremove=start_periods=0:stop_periods=-1:stop_threshold=-45dB:stop_duration=" + MAX_INNER_PAUSE_S + ":stop_silence=" + MAX_INNER_PAUSE_S + ":detection=rms",
+        "silenceremove=start_periods=0:stop_periods=-1:stop_threshold=-45dB:stop_duration=" + INNER_PAUSE_TRIGGER_S + ":stop_silence=" + INNER_PAUSE_KEEP_S + ":detection=rms",
         "-c:a", "libmp3lame", "-b:a", "128k",
         tmp,
       ],
@@ -392,9 +426,13 @@ export async function joinTurns(files: string[], target: string, gapMs = DIALOGU
 
 function dialogueKey(turns: DialogueTurn[]) {
   const h = createHash("sha256");
-  h.update(`dialogue\nspeed${hostSpeed()}\npause${MAX_INNER_PAUSE_S}\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
+  h.update(`dialogue\nspeed${hostSpeed()}\npause${INNER_PAUSE_TRIGGER_S}/${INNER_PAUSE_KEEP_S}\nhuman1\npad${TTS_LEAD_IN_MS}\ngap${DIALOGUE_GAP_MS}\nlufs${DIALOGUE_TARGET_LUFS}\n`);
   for (const t of turns) {
-    const v = primaryVoice(t.role);
+    const config = loadConfig();
+    const v =
+      t.role === "cohost"
+        ? { model: config.ttsModel, voice: config.cohostVoice, instructions: withPace(config.cohostInstructions) }
+        : { model: config.ttsModel, voice: config.ttsVoice, instructions: withPace(config.ttsInstructions) };
     h.update(`${v.model}\n${v.voice}\n${v.instructions}\n${t.text}\n`);
   }
   return h.digest("hex").slice(0, 24);
@@ -457,9 +495,12 @@ export async function renderVoicePreview(input: VoicePreviewInput): Promise<{ au
   const model = input.model?.trim() || config.ttsModel;
   const payload: Record<string, unknown> = { model, voice: input.voice, input: input.text, response_format: "mp3" };
   // stationPace renders exactly as the station airs it now: pace instructions, host speed and tightened pauses.
-  const instructions = input.stationPace ? withPace(input.instructions ?? "") .trim() : input.instructions;
+  const variation = input.stationPace ? lineVariation(input.speed ?? hostSpeed(), input.text) : null;
+  const instructions = input.stationPace
+    ? (withPace(input.instructions ?? "") + (variation?.nudge ?? "")).trim()
+    : input.instructions;
   if (instructions && !model.startsWith("tts-1")) payload.instructions = instructions;
-  const speed = input.speed ?? (input.stationPace ? hostSpeed() : 1);
+  const speed = variation ? variation.speed : (input.speed ?? 1);
   if (speed !== 1) payload.speed = speed;
   const response = await fetch(`${config.ttsBaseUrl}/audio/speech`, {
     method: "POST",
@@ -474,7 +515,10 @@ export async function renderVoicePreview(input: VoicePreviewInput): Promise<{ au
   const out = path.join(audioDir(), `preview-${stamp}.mp3`);
   try {
     await writeFile(raw, Buffer.from(await response.arrayBuffer()));
-    if (input.stationPace) await tightenPauses(raw);
+    if (input.stationPace) {
+      await tightenPauses(raw);
+      if (variation) await shiftPitch(raw, variation.pitch);
+    }
     await joinTurns([raw], out);
     return { audio: await readFile(out), lufs: await measureLufs(out), durationMs: await durationMs(out) };
   } finally {
