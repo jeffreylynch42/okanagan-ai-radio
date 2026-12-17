@@ -53,7 +53,7 @@ A song may only be named by its title, and only if the SOURCE or SONG names it. 
 The banter is about the item, plus at most one quick personal reaction or tease between the two. Do not invent personal stories, plans, families or events.
 Say "${ON_AIR_NAME}" at most once. Say the time only if CLOCK is used, at most once.
 Banned: "folks", "stay tuned", "let's dive in", "it's important to note", "whether you're", "vibes", "cozy", "buckle up", "sit back", "can't wait", "amazing", "incredible", "fantastic", exclamation-mark hype, emoji, stage directions, sound effects, laughter in brackets.
-Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: that is ${co}'s tagline, and the station decides when she says it.
+Do not write "${cohostOpener()}" or any greeting opener: that is ${co}'s tagline, and the station decides when it is said.
 Output only the lines.`;
 }
 
@@ -329,7 +329,7 @@ FACTS: use only what the caller said. Do not add any number, date, day, name, pl
 If the caller gave a name, use it at most once. Do not say "${ON_AIR_NAME}" unless the caller did.
 Never mention AI, computers, bots, scripts, transcripts or Suno. Never say who made or sang a song.
 Banned: "folks", "stay tuned", "let's dive in", "vibes", "cozy", "buckle up", "can't wait", "amazing", "incredible", "fantastic", exclamation-mark hype, emoji, stage directions, sound effects, laughter in brackets.
-Do not write "What's up, Kelowna? It's your girl Jamie." or any greeting opener: that is ${co}'s tagline, and the station decides when she says it.
+Do not write "${cohostOpener()}" or any greeting opener: that is ${co}'s tagline, and the station decides when it is said.
 Output only the lines.`;
 }
 
@@ -440,7 +440,10 @@ export async function writeCallinReaction(input: CallinReactionInput, fetchImpl:
 // The tagline anywhere in a line (the writer is told not to write it).
 function openerRegex() {
   const name = cohostOpenerName().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`\\bwhat'?s up,? kelowna\\??\\s*it'?s your girl,? (?:jamie|${name})[.!?]?\\s*`, "gi");
+  return new RegExp(
+    `\\bwhat'?s up,? kelowna\\??\\s*(?:it'?s your girl,? (?:jamie|${name})|it'?s,? ${name})[.!?]?\\s*`,
+    "gi",
+  );
 }
 
 function cohostOpenerName() {
@@ -451,11 +454,12 @@ function cohostOpenerName() {
   }
 }
 
-/** The co-host's tagline. Unchanged while she is Jamie; follows a new co-host name saved in /admin. */
+/** The co-host's tagline. Unchanged while the co-host is Jamie; a new co-host name saved in /admin gets a gender-neutral tagline. */
 export function cohostOpener() {
   const name = cohostOpenerName();
   if (name.toLowerCase() === "jamie") return COHOST_OPENER;
-  return `What's up, Kelowna? It's your girl ${name}.`;
+  // Gender-neutral, so it suits any co-host (Jeff, Dec 16: two guys, Whiskey Neeks and J Rock).
+  return `What's up, Kelowna? It's ${name}.`;
 }
 
 function stripOpenerAnywhere(text: string) {

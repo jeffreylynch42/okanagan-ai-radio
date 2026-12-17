@@ -19,7 +19,7 @@ type Payload = { settings: StationSettings; defaults: StationSettings; voices: s
 
 const PERSONA_HINT = {
   host: "Optional. e.g. Laid-back valley local who loves the lake and a good hockey game.",
-  cohost: "Optional. e.g. Quick with a comeback, playful, always teasing her partner.",
+  cohost: "Optional. e.g. Quick with a comeback, playful, always teasing their partner.",
 };
 
 export function AdminSettings() {

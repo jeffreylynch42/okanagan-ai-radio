@@ -105,7 +105,11 @@ export const COHOST_OPENER = "What's up, Kelowna? It's your girl Jamie.";
 
 // First names the two use with each other on air.
 export function shortName(name: string) {
-  return name.trim().split(/\s+/).at(-1) ?? name;
+  const clean = name.trim().replace(/\s+/g, " ");
+  // The original "Place + first name" DJ names go by their first name ("Lakeshore Luke" -> "Luke").
+  // Any other multi-word name is a nickname said in full ("Whiskey Neeks", "J Rock").
+  if (/^(lakeshore luke|kalamalka kate)$/i.test(clean)) return clean.split(" ").at(-1)!;
+  return clean;
 }
 
 export function cohostInstructionsFor(cohostName: string, hostName: string) {

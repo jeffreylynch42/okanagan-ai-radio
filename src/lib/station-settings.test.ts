@@ -125,9 +125,9 @@ describe("station settings", () => {
     assert.match(directions, /Keep it light\./);
     assert.match(directions, /Every rule above still applies/);
 
-    assert.equal(cohostOpener(), "What's up, Kelowna? It's your girl Niko.");
+    assert.equal(cohostOpener(), "What's up, Kelowna? It's Niko.");
     const turns = withCohostOpener([{ speaker: "cohost" as const, text: "Next up." }], true);
-    assert.equal(turns[0]!.text, "What's up, Kelowna? It's your girl Niko.");
+    assert.equal(turns[0]!.text, "What's up, Kelowna? It's Niko.");
 
     await resetStationSettings();
     assert.equal(existsSync(settingsPath()), false);
@@ -170,5 +170,24 @@ describe("station settings path", () => {
     const started = Date.now();
     for (let i = 0; i < 2000; i += 1) loadConfig();
     assert.ok(Date.now() - started < 2000, `loadConfig too slow: ${Date.now() - started}ms`);
+  });
+});
+
+describe("two-guy host names", () => {
+  it("uses full nicknames and a gender-neutral co-host tagline", async () => {
+    const { shortName } = await import("./config");
+    const { cohostOpener, withCohostOpenerText } = await import("./banter");
+    assert.equal(shortName("Lakeshore Luke"), "Luke");
+    assert.equal(shortName("Whiskey Neeks"), "Whiskey Neeks");
+    assert.equal(shortName("J Rock"), "J Rock");
+    await resetStationSettings();
+    assert.equal(cohostOpener(), "What's up, Kelowna? It's your girl Jamie.");
+    const result = validateSettingsPatch({ host: { name: "Whiskey Neeks" }, cohost: { name: "J Rock" } }, {});
+    assert.ok(result.ok);
+    await saveSettingsOverrides(result.overrides);
+    assert.equal(cohostOpener(), "What's up, Kelowna? It's J Rock.");
+    assert.equal(withCohostOpenerText("Next up, Vineyard Road."), "What's up, Kelowna? It's J Rock. Next up, Vineyard Road.");
+    assert.doesNotMatch(cohostOpener(), /girl|\bshe\b|\bher\b/i);
+    await resetStationSettings();
   });
 });
