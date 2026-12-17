@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import { rename, writeFile } from "fs/promises";
@@ -479,7 +480,11 @@ class Station {
       let script = this.composeIntroScript(slot.choice);
       // Now and then the intro also asks listeners to vote on the song (thumbs up or down).
       let voteReminderIndex: number | null = null;
-      if (slot.choice.origin === "library" && voteReminderDue(this.voteReminder.lastSaidAt, Math.max(base, now))) {
+      if (
+        slot.choice.origin === "library" &&
+        stationSettingsModule().getStationSettings().voteRemindersEnabled &&
+        voteReminderDue(this.voteReminder.lastSaidAt, Math.max(base, now))
+      ) {
         const line = pickVoteReminderLine(this.voteReminder.lastIndex);
         script = (script + " " + line.text).trim();
         voteReminderIndex = line.index;
@@ -855,6 +860,8 @@ class Station {
       lastBanterTheme: this.lastBanterTheme,
     };
     let active: TalkTopic = topic;
+    // Local updates switched off in /admin: the update slot becomes a short host chat instead.
+    if (active === "update" && !stationSettingsModule().getStationSettings().localUpdatesEnabled) active = "banter";
     if (topic === "request") {
       const queued = this.requests.find((item) => item.status === "queued");
       if (!queued) active = "banter";
@@ -874,6 +881,7 @@ class Station {
       active = "update";
       ctx.request = undefined;
     }
+    if (active === "update" && !stationSettingsModule().getStationSettings().localUpdatesEnabled) active = "banter";
     ctx.mentionHost = shouldMentionHost(this.lastHostMentioned);
     ctx.hostPhraseIndex = this.hostPhraseIndex;
     this.hostPhraseIndex += 1;
@@ -1087,7 +1095,7 @@ class Station {
   private topicSegmentDue(at: number) {
     // Switched off (Jeff, Dec 15 9 PM: "that call in sucks") until he approves a reworked sample.
     // Set CALLIN_TOPIC_ENABLED=1 to turn it back on. The admin preview still works.
-    if (process.env.CALLIN_TOPIC_ENABLED !== "1") return false;
+    if (!stationSettingsModule().getStationSettings().callinTopicsEnabled) return false;
     if (!loadConfig().banterEnabled) return false;
     if (this.topicLastTryAt && Date.now() - this.topicLastTryAt < TOPIC_RETRY_MS) return false;
     return topicDue(this.topicState.lastAiredAt, at);

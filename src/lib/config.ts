@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 export type AppConfig = {
   stationName: string;
   hostName: string;
@@ -38,6 +39,11 @@ function num(value: string | undefined, fallback: number) {
 export const HOST_NAME = "Lakeshore Luke";
 
 export function loadConfig(): AppConfig {
+  return applyStationSettings(loadEnvConfig());
+}
+
+/** Environment and built-in defaults only, before any Host & Station Settings saved in /admin. */
+export function loadEnvConfig(): AppConfig {
   const hostName = process.env.HOST_NAME?.trim() || HOST_NAME;
   const llmKey = process.env.LLM_API_KEY?.trim() ?? "";
   const llmBase = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
@@ -127,4 +133,23 @@ export function parsePasscodeList(raw: string | undefined) {
     .split(/[,\r\n]+/)
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+}
+
+// Applies Host & Station Settings saved in /admin. Loaded lazily to avoid an import cycle.
+function applyStationSettings(config: AppConfig): AppConfig {
+  try {
+    const mod = stationSettingsModule();
+    const settings = mod.getStationSettings();
+    return {
+      ...config,
+      hostName: settings.host.name,
+      cohostName: settings.cohost.name,
+      ttsVoice: settings.host.voice,
+      cohostVoice: settings.cohost.voice,
+      ttsInstructions: settings.host.voiceStyle,
+      cohostInstructions: settings.cohost.voiceStyle,
+    };
+  } catch {
+    return config;
+  }
 }

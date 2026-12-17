@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 // Two-host breaks. gpt-4o-mini turns one already-vetted desk item into a short exchange
 // between Luke and his co-host. The facts come only from that item: every number and
 // proper name in the output must already be in it, or the deterministic single-host line airs.
@@ -227,7 +228,7 @@ let callDay = "";
 let callsToday = 0;
 
 function cacheKey(input: BanterInput) {
-  return createHash("sha256").update(banterUserPrompt(input)).digest("hex").slice(0, 24);
+  return createHash("sha256").update(banterUserPrompt(input) + withDirections("")).digest("hex").slice(0, 24);
 }
 
 // One shared budget for every writing call (desk breaks and call-in reactions).
@@ -267,7 +268,7 @@ export async function writeBanter(input: BanterInput): Promise<BanterResult> {
         temperature: 0.8,
         max_tokens: BANTER_MAX_TOKENS,
         messages: [
-          { role: "system", content: banterSystemPrompt(full.hostName, full.cohostName) },
+          { role: "system", content: withDirections(banterSystemPrompt(full.hostName, full.cohostName)) },
           { role: "user", content: banterUserPrompt(full) },
         ],
       }),
@@ -403,7 +404,7 @@ export async function writeCallinReaction(input: CallinReactionInput, fetchImpl:
           temperature: attempt === 0 ? 0.8 : 0.5,
           max_tokens: BANTER_MAX_TOKENS,
           messages: [
-            { role: "system", content: callinReactionSystemPrompt(full.hostName, full.cohostName) },
+            { role: "system", content: withDirections(callinReactionSystemPrompt(full.hostName, full.cohostName)) },
             { role: "user", content: callinReactionUserPrompt(full) },
           ],
         }),
@@ -437,10 +438,28 @@ export async function writeCallinReaction(input: CallinReactionInput, fetchImpl:
 // ---------- co-host opener ----------
 
 // The tagline anywhere in a line (the writer is told not to write it).
-const OPENER_ANY_RE = /\bwhat'?s up,? kelowna\??\s*it'?s your girl,? jamie[.!?]?\s*/gi;
+function openerRegex() {
+  const name = cohostOpenerName().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\bwhat'?s up,? kelowna\\??\\s*it'?s your girl,? (?:jamie|${name})[.!?]?\\s*`, "gi");
+}
+
+function cohostOpenerName() {
+  try {
+    return shortName(loadConfig().cohostName);
+  } catch {
+    return "Jamie";
+  }
+}
+
+/** The co-host's tagline. Unchanged while she is Jamie; follows a new co-host name saved in /admin. */
+export function cohostOpener() {
+  const name = cohostOpenerName();
+  if (name.toLowerCase() === "jamie") return COHOST_OPENER;
+  return `What's up, Kelowna? It's your girl ${name}.`;
+}
 
 function stripOpenerAnywhere(text: string) {
-  return text.replace(OPENER_ANY_RE, " ").replace(/\s+/g, " ").trim();
+  return text.replace(openerRegex(), " ").replace(/\s+/g, " ").trim();
 }
 
 function tidy(text: string) {
@@ -464,12 +483,22 @@ export function withCohostOpener<T extends Turn>(turns: T[], withTagline = true)
     else merged.push({ ...t });
   }
   if (!withTagline) return merged;
-  return [{ speaker: "cohost", text: COHOST_OPENER } as T, ...merged];
+  return [{ speaker: "cohost", text: cohostOpener() } as T, ...merged];
 }
 
 // Same rule for a single-voice line the co-host reads.
 export function withCohostOpenerText(text: string, withTagline = true) {
   const rest = tidy(stripOpenerAnywhere(text));
   if (!withTagline) return tidy(stripOpenerAnywhere(rest));
-  return rest ? `${COHOST_OPENER} ${rest}` : COHOST_OPENER;
+  const opener = cohostOpener();
+  return rest ? `${opener} ${rest}` : opener;
+}
+
+// Host personality notes and extra on-air directions saved in /admin, appended after the rules.
+function withDirections(prompt: string) {
+  try {
+    return prompt + stationSettingsModule().writerDirections();
+  } catch {
+    return prompt;
+  }
 }

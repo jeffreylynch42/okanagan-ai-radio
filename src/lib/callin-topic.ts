@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 // Call-in topic segments: the story read in full first (from the outlet, with where and the
 // credit), then one or two short, genuinely funny but grounded lines from the two hosts, then a
 // fun question and an invitation to call in with the "Call the station" button on the website.
@@ -157,7 +158,7 @@ export async function writeTopicSegment(
           temperature: attempt ? 0.5 : 0.8,
           max_tokens: TOPIC_MAX_TOKENS,
           messages: [
-            { role: "system", content: topicSystemPrompt(config.hostName, config.cohostName) },
+            { role: "system", content: withDirections(topicSystemPrompt(config.hostName, config.cohostName)) },
             { role: "user", content: topicUserPrompt(parts) + (attempt ? "\nYour last attempt was rejected for: " + last + ". Fix that, or output NONE." : "") },
           ],
         }),
@@ -192,4 +193,13 @@ export async function writeTopicSegment(
     }
   }
   return { ok: false, reason: last };
+}
+
+// Host personality notes and extra on-air directions saved in /admin, appended after the rules.
+function withDirections(prompt: string) {
+  try {
+    return prompt + stationSettingsModule().writerDirections();
+  } catch {
+    return prompt;
+  }
 }

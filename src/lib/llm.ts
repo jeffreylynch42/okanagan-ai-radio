@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 import { HOST_NAME, loadConfig } from "@/lib/config";
 import { hasFluff } from "@/lib/script";
 
@@ -66,7 +67,7 @@ export async function maybeRewrite(draft: string) {
         temperature: 0.6,
         max_tokens: 400,
         messages: [
-          { role: "system", content: rewriteSystemPrompt(config.hostName) },
+          { role: "system", content: withDirections(rewriteSystemPrompt(config.hostName)) },
           { role: "user", content: draft },
         ],
       }),
@@ -85,5 +86,14 @@ export async function maybeRewrite(draft: string) {
   } catch (error) {
     console.error("[radio] llm failed", error);
     return { text: draft, via: "template" as const };
+  }
+}
+
+// Host personality notes and extra on-air directions saved in /admin, appended after the rules.
+function withDirections(prompt: string) {
+  try {
+    return prompt + stationSettingsModule().writerDirections();
+  } catch {
+    return prompt;
   }
 }

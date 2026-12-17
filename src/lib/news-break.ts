@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 // Two-host news breaks, in the order a listener needs them:
 //   1. Jamie's opener.
 //   2. The story, read clearly and completely: what happened, where, when, the key facts and the
@@ -8,6 +9,7 @@
 //      the station airs a clean read.
 import { tokens } from "@/lib/aired";
 import { COHOST_NAME, COHOST_OPENER, HOST_NAME, loadConfig, shortName } from "@/lib/config";
+import { cohostOpener } from "@/lib/banter";
 import {
   FILLER_RE,
   banterProblems,
@@ -78,7 +80,7 @@ export function newsBreakParts(deskLine: string, stories: Pick<Story, "title" | 
 export function newsStructureProblems(turns: Turn[], parts: Pick<NewsBreakParts, "headline" | "outlet">): string[] {
   const problems: string[] = [];
   // Jamie's tagline, when it is due, is her own first turn; the story is the next one.
-  const first = turns[0]?.text === COHOST_OPENER ? turns[1] : turns[0];
+  const first = turns[0]?.text === COHOST_OPENER || turns[0]?.text === cohostOpener() ? turns[1] : turns[0];
   if (!first) return ["no story turn"];
   if (first.speaker !== "cohost") problems.push("story not read by Jamie");
   const need = tokens(parts.headline);
@@ -190,7 +192,7 @@ export async function writeNewsReactions(
     if (!reserveWritingCall()) return { ok: false, reason: "daily cap" };
     try {
       const messages = [
-        { role: "system", content: newsReactionSystemPrompt(config.hostName, config.cohostName) },
+        { role: "system", content: withDirections(newsReactionSystemPrompt(config.hostName, config.cohostName)) },
         { role: "user", content: newsReactionUserPrompt(parts) + (attempt ? `\nYour last attempt was rejected for: ${lastReason}. Fix that, or output NONE.` : "") },
       ];
       const response = await fetch(`${config.llmBaseUrl}/chat/completions`, {
@@ -235,4 +237,13 @@ export async function writeNewsReactions(
     }
   }
   return { ok: false, reason: lastReason };
+}
+
+// Host personality notes and extra on-air directions saved in /admin, appended after the rules.
+function withDirections(prompt: string) {
+  try {
+    return prompt + stationSettingsModule().writerDirections();
+  } catch {
+    return prompt;
+  }
 }

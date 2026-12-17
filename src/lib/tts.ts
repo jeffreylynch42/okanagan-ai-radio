@@ -1,3 +1,4 @@
+import { stationSettingsModule } from "@/lib/station-settings-bridge";
 import { execFile } from "child_process";
 import { createHash } from "crypto";
 import { access, mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
@@ -169,17 +170,22 @@ async function cached(
 
 export type VoiceRole = "host" | "cohost";
 
-// Jeff (Dec 15 9 PM): "They talk a bit slow all the time." Every host voice runs at this speed,
-// on top of pace instructions, for an upbeat commercial-radio delivery. Override with TTS_SPEED.
-export const DEFAULT_HOST_SPEED = 1.2;
+export { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
+import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
 // Added to whatever voice instructions are configured, so it applies even when they are set in env.
 export const PACE_INSTRUCTIONS =
   " Delivery: energetic, quick, upbeat commercial radio pace, brisk and punchy, with no long pauses between sentences. Keep every word clear.";
 
 export function hostSpeed() {
-  const raw = Number(process.env.TTS_SPEED);
-  if (Number.isFinite(raw) && raw >= 0.75 && raw <= 1.5) return raw;
-  return DEFAULT_HOST_SPEED;
+  try {
+    // Speaking speed saved in /admin wins; otherwise TTS_SPEED or the 1.2 default.
+    const mod = stationSettingsModule();
+    return mod.getStationSettings().hostSpeed;
+  } catch {
+    const raw = Number(process.env.TTS_SPEED);
+    if (Number.isFinite(raw) && raw >= 0.75 && raw <= 1.5) return raw;
+    return DEFAULT_HOST_SPEED;
+  }
 }
 
 function withPace(instructions: string) {
@@ -424,7 +430,7 @@ export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthRe
 // station uses (matched to the station loudness, usual lead-in), so a sample sounds as it would on
 // air. Nothing is aired or cached for air. Used by POST /api/admin/voice-preview.
 
-export const PREVIEW_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
+export const PREVIEW_VOICES: string[] = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
 export const PREVIEW_MAX_TEXT = 900;
 export const PREVIEW_MAX_INSTRUCTIONS = 700;
 export const PREVIEW_DAILY_CAP = 60;

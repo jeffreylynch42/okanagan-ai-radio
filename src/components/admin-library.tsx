@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AdminCallins } from "@/components/admin-callins";
 import { AdminListeners } from "@/components/admin-listeners";
+import { AdminSettings } from "@/components/admin-settings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,6 +43,7 @@ function sizeLabel(bytes: number) {
 
 export function AdminLibrary() {
   const [phase, setPhase] = useState<"loading" | "unconfigured" | "locked" | "ready">("loading");
+  const [tab, setTab] = useState<"library" | "settings">("library");
   const [passcode, setPasscode] = useState("");
   const [passError, setPassError] = useState<string | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -189,11 +191,13 @@ export function AdminLibrary() {
         <Link href="/" className="text-xs uppercase tracking-[0.18em] text-primary">
           Back to the station
         </Link>
-        <h1 className="font-display mt-2 text-4xl">Song library</h1>
+        <h1 className="font-display mt-2 text-4xl">{phase === "ready" && tab === "settings" ? "Host & Station" : "Song library"}</h1>
+        {phase === "ready" && tab === "settings" ? null : (
         <p className="mt-2 text-sm text-muted-foreground">
           Download MP3s from Suno and upload them here. There is no Suno connection. The host introduces each song
           from the title, credit, and description, in this order.
         </p>
+        )}
       </header>
 
       {phase === "loading" ? <p className="text-sm text-muted-foreground">Opening the library…</p> : null}
@@ -224,6 +228,33 @@ export function AdminLibrary() {
       ) : null}
 
       {phase === "ready" ? (
+        <nav className="grid grid-cols-2 gap-2" aria-label="Admin sections">
+          {(
+            [
+              ["library", "Library"],
+              ["settings", "Host & Station"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+              className={`h-11 rounded-full border text-sm font-medium transition-colors ${
+                tab === id
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border text-foreground hover:bg-white/5"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {phase === "ready" && tab === "settings" ? <AdminSettings /> : null}
+
+      {phase === "ready" && tab === "library" ? (
         <>
           <AdminListeners />
           <AdminCallins />

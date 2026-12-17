@@ -3,6 +3,8 @@
 // listener happens to connect.
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  // Host & Station Settings saved in /admin, available before the station starts.
+  await import("@/lib/station-settings");
   const { getStation } = await import("@/lib/station");
   const { getBroadcast } = await import("@/lib/broadcast");
   const { parkListenerSessionsSync, recoverListenerSessions } = await import("@/lib/listeners");
