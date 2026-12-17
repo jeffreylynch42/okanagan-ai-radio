@@ -6,7 +6,7 @@ import {
   adminConfigured,
   cookieOptions,
   makeToken,
-  passwordMatches,
+  matchAdminPasscode,
 } from "@/lib/auth";
 import { isDeviceId } from "@/lib/audience";
 import { loadConfig } from "@/lib/config";
@@ -19,8 +19,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const expected = loadConfig().adminPasscode;
-  if (!expected) {
+  if (!adminConfigured()) {
     return NextResponse.json(
       { ok: false, error: "Set ADMIN_PASSCODE in the server environment before uploading songs." },
       { status: 503 },
@@ -28,15 +27,17 @@ export async function POST(request: NextRequest) {
   }
   const body = (await request.json().catch(() => null)) as { passcode?: unknown } | null;
   const given = typeof body?.passcode === "string" ? body.passcode : "";
-  if (!passwordMatches(given, expected)) {
+  const matched = matchAdminPasscode(given);
+  if (matched === null) {
     return NextResponse.json({ ok: false, error: "That admin passcode didn't match." }, { status: 401 });
   }
   const response = NextResponse.json({ ok: true, configured: true });
-  response.cookies.set(ADMIN_COOKIE, makeToken(expected, "admin"), cookieOptions(60 * 60 * 24 * 30));
+  response.cookies.set(ADMIN_COOKIE, makeToken(matched, "admin"), cookieOptions(60 * 60 * 24 * 30));
   const known =
     request.nextUrl.searchParams.get("device") ||
     request.cookies.get(VISITOR_COOKIE)?.value;
-  if (isDeviceId(known)) void rememberJeffDevice(known);
+  // Only the main admin passcode marks a device as Jeff's for "Hide my listening".
+  if (matched === loadConfig().adminPasscode && isDeviceId(known)) void rememberJeffDevice(known);
   return response;
 }
 

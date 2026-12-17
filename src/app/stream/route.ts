@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { connection, NextRequest, NextResponse } from "next/server";
-import { ADMIN_COOKIE, VISITOR_COOKIE, adminAllowed, cookieOptions } from "@/lib/auth";
+import { ADMIN_COOKIE, VISITOR_COOKIE, adminAllowed, cookieOptions, primaryAdminAllowed } from "@/lib/auth";
 import { deviceFromRequest, isCountableListener } from "@/lib/audience";
 import { getBroadcast } from "@/lib/broadcast";
 
@@ -11,11 +11,14 @@ export async function GET(request: NextRequest) {
   const sid = /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : "";
   const streamId = randomUUID();
   const countable = isCountableListener(request);
-  const isAdmin = adminAllowed(request.cookies.get(ADMIN_COOKIE)?.value);
+  const adminCookie = request.cookies.get(ADMIN_COOKIE)?.value;
+  const isAdmin = adminAllowed(adminCookie);
+  // Extra admins (e.g. Niko) count as normal listeners; only the main admin is treated as Jeff.
+  const isJeff = primaryAdminAllowed(adminCookie);
   const test = isAdmin && request.nextUrl.searchParams.get("listenerTest") === "1";
   const body = getBroadcast().subscribe(streamId, visitorId, countable, sid, {
     ua: request.headers.get("user-agent") ?? "",
-    jeff: isAdmin && !test,
+    jeff: isJeff && !test,
     test,
   });
   const response = new NextResponse(body, {

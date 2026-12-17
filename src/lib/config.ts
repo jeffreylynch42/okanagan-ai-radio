@@ -8,6 +8,8 @@ export type AppConfig = {
   timezone: string;
   passcode: string;
   adminPasscode: string;
+  /** Extra revocable admin passcodes (ADMIN_EXTRA_PASSCODES, comma- or newline-separated). */
+  adminExtraPasscodes: string[];
   llmApiKey: string;
   llmBaseUrl: string;
   llmModel: string;
@@ -57,6 +59,7 @@ export function loadConfig(): AppConfig {
     timezone: process.env.STATION_TIMEZONE?.trim() || "America/Vancouver",
     passcode: process.env.STATION_PASSCODE?.trim() ?? "",
     adminPasscode: process.env.ADMIN_PASSCODE?.trim() ?? "",
+    adminExtraPasscodes: parsePasscodeList(process.env.ADMIN_EXTRA_PASSCODES),
     llmApiKey: llmKey,
     llmBaseUrl: llmBase,
     llmModel: process.env.LLM_MODEL?.trim() || "gpt-4o-mini",
@@ -116,4 +119,12 @@ function ttsChoice() {
     return { ttsModel: "gpt-4o-mini-tts", ttsVoice: BRIGHT_VOICE };
   }
   return { ttsModel: model, ttsVoice: voice };
+}
+
+/** Split a comma- or newline-separated list of passcodes; trims entries and drops empty ones. */
+export function parsePasscodeList(raw: string | undefined) {
+  return (raw ?? "")
+    .split(/[,\r\n]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
 }
