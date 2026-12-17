@@ -141,13 +141,13 @@ async function convertToMp3(input: string, demuxer: string, output: string) {
 
 export class CallinError extends Error {}
 
-// Transcription and the safety screen. Swapped out in tests so they never touch the network.
+// Transcription. Swapped out in tests so they never touch the network.
 let analyzer: Analyzer = analyzeCallin;
 export function setCallinAnalyzer(next: Analyzer | null) {
   analyzer = next ?? analyzeCallin;
 }
 
-/** Convert, level, transcribe and screen an upload without storing it. For the admin preview. */
+/** Convert, level and transcribe an upload without storing it. For the admin preview. */
 export async function inspectUpload(bytes: Buffer) {
   const kind = sniffAudio(bytes);
   if (!kind) throw new CallinError("That recording's format isn't supported.");
@@ -204,9 +204,15 @@ export async function submitCallin(input: {
     if (durationMs < MIN_CALLIN_MS + CALLIN_LEAD_MS) {
       throw new CallinError("That was too short. Say a little more.");
     }
-    // Nobody approves calls by hand. What the caller said decides: clean calls queue for the next
-    // host break, anything else is kept for the admin but marked skipped.
-    const analysis = await analyzer(temp);
+    // Every valid recording goes straight to air at the next host break. Transcription only gives the
+    // hosts something to react to; if it fails, the call still airs.
+    let analysis: Awaited<ReturnType<Analyzer>>;
+    try {
+      analysis = await analyzer(temp);
+    } catch (error) {
+      console.error("[radio] call-in transcription failed; airing anyway", error);
+      analysis = { transcript: "", verdict: { ok: true } };
+    }
     await rename(temp, target);
     const bytes = (await stat(target)).size;
     return await lock(async () => {
@@ -221,14 +227,14 @@ export async function submitCallin(input: {
       const entry: CallinEntry = {
         id,
         name: cleanCallerName(input.name),
-        status: analysis.verdict.ok ? "approved" : "skipped",
+        status: "approved",
         createdAt: at,
         durationMs,
         bytes,
         visitor,
         ip,
         transcript: analysis.transcript,
-        ...(analysis.verdict.ok ? { approvedAt: at } : { reviewedAt: at, skipReason: analysis.verdict.reason }),
+        approvedAt: at,
       };
       await writeIndex([...keep, entry]);
       return { ok: true as const, entry };

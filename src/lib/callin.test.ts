@@ -34,11 +34,10 @@ describe("call-in storage", () => {
     process.env.LIBRARY_DIR = path.join(dir, "library");
     // No network in tests: a fixed transcript, and a rude one for the visitor named "rude".
     const callin = await import("./callin");
-    const { screenText } = await import("./callin-screen");
-    callin.setCallinAnalyzer(async () => {
-      const transcript = "I was driving over the Kelowna bridge and the lake looked great this morning.";
-      return { transcript, verdict: screenText(transcript) };
-    });
+    callin.setCallinAnalyzer(async () => ({
+      transcript: "I was driving over the Kelowna bridge and the lake looked great this morning.",
+      verdict: { ok: true },
+    }));
   });
   after(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -91,23 +90,35 @@ describe("call-in storage", () => {
     assert.equal((await callin.listCallins()).length, 2);
   });
 
-  it("keeps a call that fails the screen, marked skipped, and never queues it", async () => {
+  it("approves every valid call straight to air, whatever was said or transcribed", async () => {
     const callin = await import("./callin");
-    callin.setCallinAnalyzer(async () => ({ transcript: "call me at 250 555 1234", verdict: { ok: false, reason: "personal info (a phone number)" } }));
-    const clip = await tone("skip.webm", ["-f", "lavfi", "-i", "sine=f=330:d=3", "-c:a", "libopus"]);
-    const result = await callin.submitCallin({ bytes: clip, name: "Pat", visitorId: "v-skip", ip: "7.7.7.7" });
-    assert.ok(result.ok);
-    if (!result.ok) return;
-    assert.equal(result.entry.status, "skipped");
-    assert.match(result.entry.skipReason ?? "", /phone number/);
-    assert.ok(existsSync(callin.callinFile(result.entry.id)!));
-    const queued = await callin.nextApprovedCallin();
-    assert.ok(!queued || queued.id !== result.entry.id);
-    // The admin can overrule the skip, or pull a queued call.
-    assert.equal((await callin.reviewCallin(result.entry.id, "approve")).ok, true);
-    assert.equal((await callin.reviewCallin(result.entry.id, "reject")).ok, true);
-    const { screenText } = await import("./callin-screen");
-    callin.setCallinAnalyzer(async () => ({ transcript: "Great show.", verdict: screenText("Great show.") }));
+    const clip = await tone("unscreened.webm", ["-f", "lavfi", "-i", "sine=f=330:d=3", "-c:a", "libopus"]);
+    const cases: [string, () => Promise<{ transcript: string; verdict: { ok: true } }>][] = [
+      ["profanity", async () => ({ transcript: "This is some bullshit, play something else", verdict: { ok: true } })],
+      ["empty transcript", async () => ({ transcript: "", verdict: { ok: true } })],
+      ["short transcript", async () => ({ transcript: "Hi", verdict: { ok: true } })],
+      [
+        "transcription failure",
+        async () => {
+          throw new Error("transcription down");
+        },
+      ],
+    ];
+    let n = 0;
+    for (const [label, analyzer] of cases) {
+      n += 1;
+      callin.setCallinAnalyzer(analyzer);
+      const result = await callin.submitCallin({ bytes: clip, name: label, visitorId: `v-open-${n}`, ip: `8.8.8.${n}` });
+      assert.ok(result.ok, label);
+      if (!result.ok) continue;
+      assert.equal(result.entry.status, "approved", label);
+      assert.equal(result.entry.skipReason, undefined, label);
+      assert.ok(existsSync(callin.callinFile(result.entry.id)!), label);
+    }
+    // The admin can still pull and delete a queued call.
+    const queued = (await callin.listCallins()).find((item) => item.name === "profanity")!;
+    assert.equal((await callin.reviewCallin(queued.id, "reject")).ok, true);
+    callin.setCallinAnalyzer(async () => ({ transcript: "Great show.", verdict: { ok: true } }));
   });
 
   it("limits a listener to three an hour", async () => {

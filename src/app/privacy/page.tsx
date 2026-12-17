@@ -36,9 +36,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Call-ins, only if you send one.</strong> When you tap Record a call, the microphone records up to 30 seconds and sends
-            it to the station with the first name you typed, if any. The recording is converted to text and checked automatically so
-            only clean calls play, then it may be played on the air for everyone listening. Recordings and their text are deleted
-            about {CALLIN_KEEP_DAYS} days after they air or are skipped.
+            it to the station with the first name you typed, if any. The recording is converted to text so the hosts can react to it, then it may be played on the air for everyone listening. Recordings and their text are deleted
+            about {CALLIN_KEEP_DAYS} days after they air.
           </li>
           <li>
             <strong>Basic connection details.</strong> Like any website, the server sees your IP address and browser or app type. We use
@@ -59,8 +58,7 @@ export default function PrivacyPage() {
 
       <Section title="Services we use">
         <p>
-          The station runs on Render (hosting). Call-in recordings are sent to OpenAI only to turn speech into text and check it before it
-          airs. Neither uses your data for advertising.
+          The station runs on Render (hosting). Call-in recordings are sent to OpenAI only to turn speech into text. Neither uses your data for advertising.
         </p>
       </Section>
 

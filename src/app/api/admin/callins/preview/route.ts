@@ -3,7 +3,7 @@ import { CallinError, inspectUpload } from "@/lib/callin";
 import { MAX_CALLIN_BYTES, cleanCallerName } from "@/lib/callin-model";
 import { getStation } from "@/lib/station";
 
-// Admin-only (see proxy.ts): run a recording through transcription, the safety screen and the
+// Admin-only (see proxy.ts): run a recording through transcription and the
 // hosts' reaction exactly as a live call would, without storing it or putting anything on air.
 export async function POST(request: NextRequest) {
   const form = await request.formData().catch(() => null);
@@ -14,9 +14,6 @@ export async function POST(request: NextRequest) {
   try {
     const analysis = await inspectUpload(Buffer.from(await file.arrayBuffer()));
     const name = cleanCallerName(form.get("name"));
-    if (!analysis.verdict.ok) {
-      return NextResponse.json({ ok: false, transcript: analysis.transcript, skipReason: analysis.verdict.reason });
-    }
     const reaction = await getStation().callinReaction({ transcript: analysis.transcript, name }, { commit: false });
     return NextResponse.json({
       ok: true,

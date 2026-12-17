@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { callinReactionProblems, writeCallinReaction, type CallinReactionInput } from "./banter";
-import { moderateCallin, screenText } from "./callin-screen";
+import { analyzeCallin, screenText } from "./callin-screen";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { parseBanter } from "./banter";
 
 describe("call-in safety screen", () => {
@@ -105,12 +108,20 @@ describe("reaction writer", () => {
   });
 });
 
-describe("moderation", () => {
-  it("fails closed with no key", async () => {
-    const saved = process.env.LLM_API_KEY;
+describe("call-in analysis without screening", () => {
+  it("returns the transcript and always approves, even with no transcription service", async () => {
+    const saved = { llm: process.env.LLM_API_KEY, tts: process.env.TTS_API_KEY };
     delete process.env.LLM_API_KEY;
     delete process.env.TTS_API_KEY;
-    assert.equal((await moderateCallin("hello there friends")).ok, false);
-    if (saved) process.env.LLM_API_KEY = saved;
+    try {
+      const dir = await mkdtemp(path.join(tmpdir(), "callin-analysis-"));
+      const file = path.join(dir, "call.mp3");
+      await writeFile(file, Buffer.alloc(100));
+      assert.deepEqual(await analyzeCallin(file), { transcript: "", verdict: { ok: true } });
+      assert.deepEqual(await analyzeCallin(path.join(dir, "missing.mp3")), { transcript: "", verdict: { ok: true } });
+    } finally {
+      if (saved.llm !== undefined) process.env.LLM_API_KEY = saved.llm;
+      if (saved.tts !== undefined) process.env.TTS_API_KEY = saved.tts;
+    }
   });
 });

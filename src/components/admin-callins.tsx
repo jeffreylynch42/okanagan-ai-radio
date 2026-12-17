@@ -84,9 +84,9 @@ export function AdminCallins() {
         <p className="text-xs text-muted-foreground">{waiting ? `${waiting} queued` : "Nothing queued"}</p>
       </div>
       <p className="text-sm text-muted-foreground">
-        Listeners record these on the station page. Each call is transcribed and screened automatically, then plays once
-        at the next host break, followed by a short reaction from the hosts. Calls with bad language, threats, sexual
-        content or personal info are skipped and kept here. Reject or Hold pulls a queued call; Approve overrules a skip.
+        Listeners record these on the station page. Each call is transcribed so the hosts can react, then plays once
+        at the next host break, followed by a short reaction from the hosts. Calls are not screened for content.
+        Reject or Hold pulls a queued call.
       </p>
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {callins && callins.length === 0 ? (

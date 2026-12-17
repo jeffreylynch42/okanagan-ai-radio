@@ -24,7 +24,7 @@ function extFor(type: string) {
 }
 
 /**
- * "Call the station": record up to 30 seconds, listen back, send. Clean calls go on the air at the next host break.
+ * "Call the station": record up to 30 seconds, listen back, send. Calls go on the air at the next host break.
  * `onRecordingChange(true)` is the page's cue to silence its own radio so the
  * microphone does not pick it up; it is called with `false` the moment the mic closes.
  */
