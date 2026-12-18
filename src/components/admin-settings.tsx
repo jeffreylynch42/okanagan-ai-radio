@@ -204,7 +204,7 @@ export function AdminSettings() {
       <section className="station-card space-y-4 p-5">
         <h2 className="font-display text-2xl">Segments</h2>
         {toggle("callinTopicsEnabled", "Call-in topics", "The hosts share an odd story and ask listeners to pick a side.")}
-        {toggle("voteRemindersEnabled", "Vote reminders", "Now and then a song intro asks listeners to vote thumbs up or down.")}
+        {toggle("voteRemindersEnabled", "Vote reminders", "Now and then a song intro asks listeners to smash that like button, or hit thumbs down if they don't like the song.")}
         {toggle("localUpdatesEnabled", "Local updates", "News, weather, roads and events. When off, those breaks become host chat.")}
       </section>
 

@@ -1,5 +1,6 @@
-// Vote reminders (Jeff, Dec 15 8:44 PM): now and then a host, in the song intro, asks listeners to
-// tap thumbs up or thumbs down on the song on the website. Short, natural and varied, never the
+// Vote reminders (Jeff, Dec 15 8:44 PM; updated Dec 17 9:14 PM): now and then a host, in the song
+// intro, asks listeners to smash that like button when they like the song, and to hit thumbs down
+// if they don't like it, because that helps the station improve. Short, natural and varied, never the
 // same line twice running, and at most about once every 45 to 60 minutes. The last-said time and
 // the last line used are saved on disk (vote-reminder.json) so a restart does not repeat it.
 import { existsSync, mkdirSync, readFileSync } from "fs";
@@ -13,14 +14,16 @@ export const VOTE_REMINDER_MIN_GAP_MS = 45 * 60_000;
 export const VOTE_REMINDER_MAX_GAP_MS = 60 * 60_000;
 
 export const VOTE_REMINDER_LINES: readonly string[] = [
-  "Love this one or can't stand it? Don't just sit there, hit thumbs up or thumbs down on okanaganradio.com. You decide what plays more.",
-  "Here's the deal: if this song's a banger, smash that thumbs up on okanaganradio.com. If it's a dud, give it the thumbs down. Be honest.",
-  "You've got an opinion, we know you do. Thumbs up or thumbs down on this one, right on okanaganradio.com. Make it count.",
-  "Time to be the judge. Thumbs up if this one's a keeper, thumbs down if you'd rather skip it, on okanaganradio.com.",
-  "Don't keep it to yourself. Give this song a thumbs up or a thumbs down on okanaganradio.com, and we'll take the hint.",
-  "Keeper or skipper? Tell us with a thumbs up or a thumbs down on okanaganradio.com.",
-  "Your vote runs this station. Thumbs up or thumbs down on this one at okanaganradio.com, and don't be shy about it.",
-  "Quick, before the chorus hits: thumbs up or thumbs down on this song, on okanaganradio.com. Pick one.",
+  "Like this song? Smash that like button. If you don't like the song, hit that thumbs down. It helps the station improve.",
+  "Feeling this one? Go ahead and smash that like button. And if you don't like the song, hit that thumbs down, because it helps the station improve.",
+  "Got you tapping the wheel? Smash that like button. Not your thing? If you don't like the song, hit that thumbs down. That helps us improve too.",
+  "Love it? Smash that like button, right now. If you don't like the song, hit that thumbs down. Every vote helps the station improve.",
+  "Don't be shy. If you like it, smash that like button. If you don't like the song, hit that thumbs down. It helps the station improve.",
+  "Hearing something you like? Smash that like button. If you don't like the song, hit that thumbs down. It helps the station improve, honest.",
+  "Quick favour: smash that like button when you like a song. If you don't like the song, hit that thumbs down. That's how the station improves.",
+  "If this one's a keeper, smash that like button. If you don't like the song, hit that thumbs down, and don't hold back. It helps the station improve.",
+  "You know what to do if you like it: smash that like button. If you don't like the song, hit that thumbs down. It helps the station improve.",
+  "Give us your verdict. Like the song? Smash that like button. If you don't like the song, hit that thumbs down. It helps the station improve.",
 ];
 
 export type VoteReminderState = { lastSaidAt: number | null; lastIndex: number | null };

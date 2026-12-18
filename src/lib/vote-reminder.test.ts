@@ -7,6 +7,7 @@ import {
   pickVoteReminderLine,
   voteReminderDue,
 } from "./vote-reminder";
+import { creditSoloScript, soloRoleForTurn } from "./host-balance";
 
 const MIN = 60_000;
 
@@ -58,15 +59,35 @@ describe("vote reminders", () => {
     }
   });
 
-  it("asks for thumbs up or down on the website, without naming who made a song or AI", () => {
+  it("asks listeners to smash that like button and to hit thumbs down if they don't like the song", () => {
     assert.ok(VOTE_REMINDER_LINES.length >= 6);
     for (const line of VOTE_REMINDER_LINES) {
-      assert.match(line, /thumbs up/i);
-      assert.match(line, /thumbs down/i);
-      assert.match(line, /okanaganradio\.com|website|site/i);
-      assert.doesNotMatch(line, /\b(suno|a\.?i\.?|artist|by)\b/i);
+      assert.match(line, /smash that like button/i);
+      assert.match(line, /if you don't like the song, hit that thumbs down/i);
+      assert.match(line, /improv/i);
+      assert.doesNotMatch(line, /\b(suno|a\.?i\.?|artist)\b/i);
       assert.ok(line.split(/\s+/).length <= 32, line);
     }
     assert.equal(new Set(VOTE_REMINDER_LINES).size, VOTE_REMINDER_LINES.length);
+  });
+
+  it("varies the openings so the reminders don't sound repeated", () => {
+    const openings = VOTE_REMINDER_LINES.map((line) => line.split(/[.?:,]/)[0]!.trim().toLowerCase());
+    assert.equal(new Set(openings).size, VOTE_REMINDER_LINES.length);
+  });
+
+  it("is read by both hosts, since either one reads song intros", () => {
+    // Song intros alternate between Host 1 and Host 2 (speakSolo), and the reminder rides on the intro.
+    const hostLines = VOTE_REMINDER_LINES.filter((_, i) => soloRoleForTurn(i, true) === "host");
+    const cohostLines = VOTE_REMINDER_LINES.filter((_, i) => soloRoleForTurn(i, true) === "cohost");
+    assert.ok(hostLines.length >= 3 && cohostLines.length >= 3);
+    for (const line of [...hostLines, ...cohostLines]) {
+      assert.match(line, /smash that like button/i);
+      assert.match(line, /thumbs down/i);
+    }
+    // No line names a host, so re-crediting to J Rock leaves it unchanged.
+    for (const line of VOTE_REMINDER_LINES) {
+      assert.equal(creditSoloScript(line, "cohost", "Whiskey Neeks", "J Rock"), line);
+    }
   });
 });
