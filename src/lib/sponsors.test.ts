@@ -38,7 +38,8 @@ test("every read is about 12 to 20 seconds, names the sponsor and the phone numb
   for (const { read } of allReads()) {
     const words = sponsorWords(read);
     // About 2.6 words a second at the host pace.
-    assert.ok(words >= 28 && words <= 58, `${read.id} has ${words} words`);
+    // Up to about 24 seconds including the closing thanks to Mark.
+    assert.ok(words >= 28 && words <= 66, `${read.id} has ${words} words`);
     const text = read.turns.map((t) => t.text).join(" ");
     assert.match(text, /Imagine Floors/);
     assert.match(text, /two five oh, four eight six, three nine hundred/);
@@ -52,6 +53,22 @@ test("every read is about 12 to 20 seconds, names the sponsor and the phone numb
       assert.ok(new Set(read.turns.map((t) => t.speaker)).size === 2);
     }
   }
+});
+
+test("every Imagine Floors read ends with a quick, varied thanks to Mark for the twenty", () => {
+  const sponsor = SPONSORS.find((s) => s.id === "imagine-floors")!;
+  const tags: string[] = [];
+  for (const read of sponsor.reads) {
+    const last = read.turns[read.turns.length - 1]!.text;
+    const m = last.match(/[^.!?]*\bMark\b[^.!?]*[.!?]$/);
+    assert.ok(m, `"${read.id} does not end with a thanks to Mark: ${last}"`);
+    assert.match(m![0], /thank/i);
+    assert.match(m![0], /twenty/i);
+    assert.ok(m![0].trim().split(/\s+/).length <= 9, `"${read.id} closing is too long: ${m![0]}"`);
+    assert.equal((read.turns.map((t) => t.text).join(" ").match(/\bMark\b/g) ?? []).length, 1, read.id);
+    tags.push(m![0].trim());
+  }
+  assert.equal(new Set(tags).size, tags.length, "closing thanks should vary between reads");
 });
 
 test("scripts label the speakers in two-host reads and stay plain for solo reads", () => {

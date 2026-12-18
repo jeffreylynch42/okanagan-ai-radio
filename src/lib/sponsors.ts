@@ -5,7 +5,8 @@
 // A sponsor read takes an ordinary host-break slot once every 5 or 6 songs, so roughly two or
 // three an hour. It never takes a slot that a listener voice call-in or a typed "Ask the host"
 // message needs, and reads rotate through a shuffled bag so the same read is never heard twice
-// in a row and every angle airs before any repeats. To add a sponsor later, add it to SPONSORS.
+// in a row and every angle airs before any repeats. Each Imagine Floors read ends with a quick,
+// cheeky thanks to Mark for the $20 (Jeff, Dec 17 2026), worded differently each time. To add a sponsor later, add it to SPONSORS.
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { rename, writeFile } from "fs/promises";
 import path from "path";
@@ -54,7 +55,7 @@ export const SPONSORS: Sponsor[] = [
         turns: [
           {
             speaker: "host",
-            text: `Okanagan Radio is sponsored by Imagine Floors. They're locally owned and operated, with showrooms in Kelowna and Penticton, and they look after floors right across the valley, from Osoyoos to Vernon. Hardwood, tile, luxury vinyl plank, laminate and carpet. Give Imagine Floors a call at ${PHONE}.`,
+            text: `Okanagan Radio is sponsored by Imagine Floors. They're locally owned and operated, with showrooms in Kelowna and Penticton, and they look after floors right across the valley, from Osoyoos to Vernon. Hardwood, tile, luxury vinyl plank, laminate and carpet. Give Imagine Floors a call at ${PHONE}. Thanks for the twenty bucks, Mark!`,
           },
         ],
       },
@@ -64,7 +65,7 @@ export const SPONSORS: Sponsor[] = [
         turns: [
           {
             speaker: "cohost",
-            text: `Thinking about new floors? Imagine Floors does supply and installation for hardwood, tile, water-resistant laminate, luxury vinyl plank and carpet. They also do repairs and hardwood refinishing. Stop by their Kelowna showroom on Hunter Court, or call ${PHONE}. That's Imagine Floors.`,
+            text: `Thinking about new floors? Imagine Floors does supply and installation for hardwood, tile, water-resistant laminate, luxury vinyl plank and carpet. They also do repairs and hardwood refinishing. Stop by their Kelowna showroom on Hunter Court, or call ${PHONE}. That's Imagine Floors. And thanks for the twenty, Mark.`,
           },
         ],
       },
@@ -74,7 +75,7 @@ export const SPONSORS: Sponsor[] = [
         turns: [
           {
             speaker: "host",
-            text: `Dealing with water damage or an insurance claim on your floors? Imagine Floors specializes in insurance claims, and they offer free estimates and a free insurance claim consultation. They've got over thirty years of experience in the insurance and flooring business. Imagine Floors, ${PHONE}.`,
+            text: `Dealing with water damage or an insurance claim on your floors? Imagine Floors specializes in insurance claims, and they offer free estimates and a free insurance claim consultation. They've got over thirty years of experience in the insurance and flooring business. Imagine Floors, ${PHONE}. Thanks, Mark, for the twenty bucks.`,
           },
         ],
       },
@@ -91,6 +92,7 @@ export const SPONSORS: Sponsor[] = [
             speaker: "cohost",
             text: `Hardwood, tile, luxury vinyl, carpet, and every job comes with a full manufacturer and installation warranty. Call ${PHONE}.`,
           },
+          { speaker: "host", text: "Much appreciated. Thanks for the twenty, Mark!" },
         ],
       },
       {
@@ -99,7 +101,7 @@ export const SPONSORS: Sponsor[] = [
         turns: [
           {
             speaker: "cohost",
-            text: `Building a new place, or working with a contractor or designer? Imagine Floors works with developers, realtors, contractors and designers on projects of any size, residential or commercial. They're at imaginefloorandtile.com, or call ${PHONE}. Imagine Floors.`,
+            text: `Building a new place, or working with a contractor or designer? Imagine Floors works with developers, realtors, contractors and designers on projects of any size, residential or commercial. They're at imaginefloorandtile.com, or call ${PHONE}. Imagine Floors. Thanks for the twenty bucks, Mark.`,
           },
         ],
       },
@@ -116,6 +118,7 @@ export const SPONSORS: Sponsor[] = [
             speaker: "host",
             text: `And they stand by their products and their work. Imagine Floors, ${PHONE}, or online at imaginefloorandtile.com.`,
           },
+          { speaker: "cohost", text: "And thanks to Mark for the twenty bucks!" },
         ],
       },
     ],
