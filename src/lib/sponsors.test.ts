@@ -34,15 +34,14 @@ test("Imagine Floors is the sponsor and has varied solo and two-host reads", () 
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test("every read is about 12 to 20 seconds, names the sponsor and the phone number, and never mentions AI", () => {
+test("every read is very short, about 5 to 7 seconds, names the sponsor, and never mentions AI", () => {
   for (const { read } of allReads()) {
     const words = sponsorWords(read);
-    // About 2.6 words a second at the host pace.
-    // Up to about 24 seconds including the closing thanks to Mark.
-    assert.ok(words >= 28 && words <= 66, `${read.id} has ${words} words`);
+    // About 2.6 words a second at the host pace: 12 to 22 words is about 5 to 8 seconds,
+    // including the closing thanks to Mark (Jeff, Dec 18 2026: greatly shorten the read).
+    assert.ok(words >= 12 && words <= 22, `${read.id} has ${words} words`);
     const text = read.turns.map((t) => t.text).join(" ");
     assert.match(text, /Imagine Floors/);
-    assert.match(text, /two five oh, four eight six, three nine hundred/);
     assert.doesNotMatch(text, /\bAI\b|artificial intelligence|suno/i);
     for (const turn of read.turns) {
       assert.ok(turn.text.trim().length > 0);
@@ -62,7 +61,7 @@ test("every Imagine Floors read ends with a quick, varied thanks to Mark for the
     const last = read.turns[read.turns.length - 1]!.text;
     const m = last.match(/[^.!?]*\bMark\b[^.!?]*[.!?]$/);
     assert.ok(m, `"${read.id} does not end with a thanks to Mark: ${last}"`);
-    assert.match(m![0], /thank/i);
+    assert.match(m![0], /thank|preciate/i);
     assert.match(m![0], /twenty/i);
     assert.ok(m![0].trim().split(/\s+/).length <= 9, `"${read.id} closing is too long: ${m![0]}"`);
     assert.equal((read.turns.map((t) => t.text).join(" ").match(/\bMark\b/g) ?? []).length, 1, read.id);

@@ -1,7 +1,7 @@
 // Sponsor ad reads (Jeff, Dec 17 2026: "we have our first sponsor. Imagine Floors is paying us
 // $20 a month to be promoted... let's include some ad reads promoting them").
 //
-// Short host reads, about 12 to 20 seconds, written from facts on the sponsor's own website only.
+// Very short host reads, about 5 to 7 seconds (shortened Dec 18 2026), written from facts on the sponsor's own website only.
 // A sponsor read takes an ordinary host-break slot once every 5 or 6 songs, so roughly two or
 // three an hour. It never takes a slot that a listener voice call-in or a typed "Ask the host"
 // message needs, and reads rotate through a shuffled bag so the same read is never heard twice
@@ -40,7 +40,6 @@ export type Sponsor = {
 // construction; over 30 years' experience in the insurance and flooring industries; ICC member;
 // free estimates and free insurance claim consultation; full manufacturer and installation warranty.
 // Jeff calls the sponsor "Imagine Floors", so that is the name said on air.
-const PHONE = "two five oh, four eight six, three nine hundred";
 
 export const SPONSORS: Sponsor[] = [
   {
@@ -49,75 +48,49 @@ export const SPONSORS: Sponsor[] = [
     title: "Sponsored by Imagine Floors",
     website: "https://www.imaginefloorandtile.com/",
     reads: [
+      // Greatly shortened (Jeff, Dec 18 2026: "greatly shorten the imagine floors read"):
+      // one or two quick sentences, about 5 to 7 seconds, each ending with a varied thanks to Mark.
       {
         id: "imagine-intro",
         style: "host",
         turns: [
-          {
-            speaker: "host",
-            text: `Okanagan Radio is sponsored by Imagine Floors. They're locally owned and operated, with showrooms in Kelowna and Penticton, and they look after floors right across the valley, from Osoyoos to Vernon. Hardwood, tile, luxury vinyl plank, laminate and carpet. Give Imagine Floors a call at ${PHONE}. Thanks for the twenty bucks, Mark!`,
-          },
+          { speaker: "host", text: "Okanagan Radio is brought to you by Imagine Floors, local flooring for the valley. Thanks for the twenty bucks, Mark!" },
         ],
       },
       {
         id: "imagine-renovation",
         style: "cohost",
         turns: [
-          {
-            speaker: "cohost",
-            text: `Thinking about new floors? Imagine Floors does supply and installation for hardwood, tile, water-resistant laminate, luxury vinyl plank and carpet. They also do repairs and hardwood refinishing. Stop by their Kelowna showroom on Hunter Court, or call ${PHONE}. That's Imagine Floors. And thanks for the twenty, Mark.`,
-          },
+          { speaker: "cohost", text: "New floors on your mind? Think Imagine Floors, right here in the Okanagan. Preciate the twenty bucks, Mark!" },
         ],
       },
       {
         id: "imagine-insurance",
         style: "host",
         turns: [
-          {
-            speaker: "host",
-            text: `Dealing with water damage or an insurance claim on your floors? Imagine Floors specializes in insurance claims, and they offer free estimates and a free insurance claim consultation. They've got over thirty years of experience in the insurance and flooring business. Imagine Floors, ${PHONE}. Thanks, Mark, for the twenty bucks.`,
-          },
+          { speaker: "host", text: "Imagine Floors has you covered for flooring and insurance claims across the Okanagan. Thanks, Mark, for the twenty bucks." },
         ],
       },
       {
         id: "imagine-duo-showrooms",
         style: "duo",
         turns: [
-          { speaker: "cohost", text: "Hey, quick word from our sponsor, Imagine Floors." },
-          {
-            speaker: "host",
-            text: "That's right. Locally owned, with showrooms in Kelowna and Penticton, and they serve the whole Okanagan.",
-          },
-          {
-            speaker: "cohost",
-            text: `Hardwood, tile, luxury vinyl, carpet, and every job comes with a full manufacturer and installation warranty. Call ${PHONE}.`,
-          },
-          { speaker: "host", text: "Much appreciated. Thanks for the twenty, Mark!" },
+          { speaker: "cohost", text: "Quick shout-out to our sponsor, Imagine Floors in Kelowna and Penticton." },
+          { speaker: "host", text: "Thanks for the twenty, Mark!" },
         ],
       },
       {
         id: "imagine-new-build",
         style: "cohost",
         turns: [
-          {
-            speaker: "cohost",
-            text: `Building a new place, or working with a contractor or designer? Imagine Floors works with developers, realtors, contractors and designers on projects of any size, residential or commercial. They're at imaginefloorandtile.com, or call ${PHONE}. Imagine Floors. Thanks for the twenty bucks, Mark.`,
-          },
+          { speaker: "cohost", text: "Building or renovating? Imagine Floors is your local Okanagan flooring crew. Thanks for the twenty bucks, Mark." },
         ],
       },
       {
         id: "imagine-duo-thanks",
         style: "duo",
         turns: [
-          { speaker: "host", text: "This is Okanagan Radio, and we're brought to you by Imagine Floors." },
-          {
-            speaker: "cohost",
-            text: "Good people to know. Supply and install, supply only, repairs, even hardwood refinishing.",
-          },
-          {
-            speaker: "host",
-            text: `And they stand by their products and their work. Imagine Floors, ${PHONE}, or online at imaginefloorandtile.com.`,
-          },
+          { speaker: "host", text: "This one's brought to you by Imagine Floors, right here in the valley." },
           { speaker: "cohost", text: "And thanks to Mark for the twenty bucks!" },
         ],
       },
