@@ -1,5 +1,5 @@
 import { stationSettingsModule } from "@/lib/station-settings-bridge";
-import { creditSoloScript, soloRoleForTurn } from "@/lib/host-balance";
+import { creditSoloScript, duoLeadForTurn, leadDuoTurns, soloRoleForTurn } from "@/lib/host-balance";
 import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import { rename, writeFile } from "fs/promises";
@@ -36,7 +36,7 @@ import { breakProblems, composeStoryText } from "@/lib/desk";
 import { longerNewsSource, storyDetailSentences } from "@/lib/news-detail";
 import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagline";
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
-import { banterMentionsHost, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
+import { banterMentionsHost, cohostOpener, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import {
   loadVoteReminderState,
@@ -175,10 +175,35 @@ class Station {
   private duoCount = 0;
   // Counts solo host breaks so Host 1 and Host 2 take turns reading them.
   private soloTurn = 0;
+  // The host chosen for the solo break being written, so the script is written in that host's name.
+  private pendingSoloRole: VoiceRole | null = null;
+
+  private peekSoloRole(): VoiceRole {
+    if (!this.pendingSoloRole) this.pendingSoloRole = soloRoleForTurn(this.soloTurn, loadConfig().banterEnabled);
+    return this.pendingSoloRole;
+  }
+
+  // Name of the host who will read the solo break being written.
+  private soloSpeakerName() {
+    const config = loadConfig();
+    return this.peekSoloRole() === "cohost" ? config.cohostName : config.hostName;
+  }
+
+  // Two equal co-hosts: Host 1 and Host 2 take turns leading the two-host segments.
+  private duoLeadTurn = 0;
+  private leadDuo<T extends { speaker: VoiceRole; text: string }>(turns: T[]): T[] {
+    const lead = duoLeadForTurn(this.duoLeadTurn++);
+    const led = leadDuoTurns(turns, lead, cohostOpener());
+    const config = loadConfig();
+    console.log(`[radio] two-host segment led by ${lead === "cohost" ? config.cohostName : config.hostName}`);
+    return led;
+  }
 
   private async speakSolo(script: string, at: number): Promise<{ audioUrl: string | null; durationMs: number; script: string; role: VoiceRole }> {
     const config = loadConfig();
-    const role = soloRoleForTurn(this.soloTurn++, config.banterEnabled);
+    const role = this.peekSoloRole();
+    this.soloTurn += 1;
+    this.pendingSoloRole = null;
     let text = creditSoloScript(script, role, config.hostName, config.cohostName);
     // A solo break read by the co-host carries his tagline only when it is due.
     const tagline = role === "cohost" && taglineDue(this.taglineLastSaid, at, config.timezone);
@@ -668,15 +693,16 @@ class Station {
       const at = options.at ?? Date.now();
       const tagline = taglineDue(this.taglineLastSaid, at, loadConfig().timezone);
       const turns = withCohostOpener(written.turns, tagline);
+      const led = this.leadDuo(turns);
       const synthOpts = options.commit === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
-      const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
+      const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
       if (!audio) return null;
-      if (tagline && options.commit !== false) this.recordTagline(at);
+      if (tagline && led === turns && options.commit !== false) this.recordTagline(at);
       this.duoCount += 1;
       this.lastEngine = audio.engine;
       return {
-        script: banterScript(turns, config.hostName, config.cohostName),
-        turns,
+        script: banterScript(led, config.hostName, config.cohostName),
+        turns: led,
         audioUrl: audio.url as string | null,
         durationMs: audio.durationMs,
       };
@@ -697,7 +723,9 @@ class Station {
     const label = callin.name ? `Caller: ${callin.name}` : "Caller on the line";
     // One host handles a call: the intro and the thank-you are read by the same voice, alternating per call.
     const config0 = loadConfig();
-    const callRole = soloRoleForTurn(this.soloTurn++, config0.banterEnabled);
+    const callRole = this.peekSoloRole();
+    this.soloTurn += 1;
+    this.pendingSoloRole = null;
     const talk = async (script: string, at: number): Promise<Segment> => {
       let text = creditSoloScript(script, callRole, config0.hostName, config0.cohostName);
       const tagline = callRole === "cohost" && taglineDue(this.taglineLastSaid, at, config0.timezone);
@@ -932,7 +960,7 @@ class Station {
 
   private composeIntroScript(choice: Choice) {
     const credit = {
-      hostName: loadConfig().hostName,
+      hostName: this.soloSpeakerName(),
       mentionHost: shouldMentionHost(this.lastHostMentioned),
       hostPhraseIndex: this.hostPhraseIndex,
     };
@@ -943,7 +971,7 @@ class Station {
 
   private noteHostScript(script: string) {
     this.hostPhraseIndex += 1;
-    this.lastHostMentioned = mentionsHost(script, loadConfig().hostName);
+    this.lastHostMentioned = mentionsHost(script, this.soloSpeakerName()) || mentionsHost(script, loadConfig().hostName);
   }
 
   private async introSegment(choice: Choice, startTime: number, script: string): Promise<Segment> {
@@ -998,7 +1026,7 @@ class Station {
     let stories: Segment["stories"] = [];
     const ctx: ScriptContext = {
       stationName: config.stationName,
-      hostName: config.hostName,
+      hostName: this.soloSpeakerName(),
       city: config.city,
       region: config.region,
       now: new Date(),
@@ -1044,7 +1072,7 @@ class Station {
         phraseIndex: this.aired.phraseIndex,
         now: ctx.now,
         timeZone: config.timezone,
-        hostName: config.hostName,
+        hostName: this.soloSpeakerName(),
         mentionHost: ctx.mentionHost,
       });
       draft = pick.script;
@@ -1133,8 +1161,8 @@ class Station {
     }
     // Listener messages are spoken as drafted, so the rewrite never drops what the listener wrote.
     const rewritten =
-      active === "id" || active === "update" || active === "request" ? { text: draft } : await maybeRewrite(draft);
-    this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
+      active === "id" || active === "update" || active === "request" ? { text: draft } : await maybeRewrite(draft, this.soloSpeakerName());
+    this.lastHostMentioned = mentionsHost(rewritten.text, this.soloSpeakerName()) || mentionsHost(rewritten.text, config.hostName);
     const spoken = await this.speakSolo(rewritten.text, startTime);
     rewritten.text = spoken.script;
     if (request) {
@@ -1180,18 +1208,19 @@ class Station {
       console.log(`[radio] news break stays a clean read (${structure.join(", ")})`);
       return { reason: structure.join(", ") } as const;
     }
+    const led = this.leadDuo(turns);
     const synthOpts = options.commitTagline === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
+    const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
     if (!audio) return { reason: "voice failed" } as const;
-    if (tagline && options.commitTagline !== false) this.recordTagline(at);
+    if (tagline && led === turns && options.commitTagline !== false) this.recordTagline(at);
     this.duoCount += 1;
     this.lastEngine = audio.engine;
-    this.lastHostMentioned = banterMentionsHost(turns, config.hostName);
+    this.lastHostMentioned = banterMentionsHost(led, config.hostName);
     return {
-      script: banterScript(turns, config.hostName, config.cohostName),
+      script: banterScript(led, config.hostName, config.cohostName),
       audioUrl: audio.url as string | null,
       durationMs: audio.durationMs,
-      turns,
+      turns: led,
       via: "llm" as const,
     };
   }
@@ -1290,12 +1319,13 @@ class Station {
     // Jamie's tagline only when it is due, as in every other segment.
     const tagline = taglineDue(this.taglineLastSaid, startTime, config.timezone);
     const turns = withCohostOpener<Turn>(built.turns, tagline);
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
+    const led = this.leadDuo(turns);
+    const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
     if (!audio) {
       console.log("[radio] call-in topic skipped (voice failed)");
       return null;
     }
-    if (tagline) this.recordTagline(startTime);
+    if (tagline && led === turns) this.recordTagline(startTime);
     this.topicInviteIndex += 1;
     this.topicState = {
       lastAiredAt: startTime,
@@ -1309,7 +1339,7 @@ class Station {
       kind: "talk",
       topic: "callin-topic",
       title: "Call-in topic: " + built.story.title,
-      script: banterScript(turns, config.hostName, config.cohostName),
+      script: banterScript(led, config.hostName, config.cohostName),
       audioUrl: audio.url,
       startTime,
       durationMs: audio.durationMs,
@@ -1326,7 +1356,8 @@ class Station {
     if (!built.story || !built.parts) return { ok: false as const, reason: built.reasons.join("; ") || "no funny real story available", candidates: built.candidates };
     const config = loadConfig();
     const turns = withCohostOpener<Turn>(built.turns, false);
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), { allowGenerate: true });
+    const led = this.leadDuo(turns);
+    const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), { allowGenerate: true });
     return {
       ok: Boolean(audio),
       story: { title: built.story.title, url: built.story.url, source: built.story.source, region: built.story.region },
@@ -1335,8 +1366,8 @@ class Station {
       read: built.parts.read,
       extra: built.parts.extra,
       question: built.question,
-      turns,
-      script: banterScript(turns, config.hostName, config.cohostName),
+      turns: led,
+      script: banterScript(led, config.hostName, config.cohostName),
       audioUrl: audio?.url ?? null,
       durationMs: audio?.durationMs ?? null,
     };

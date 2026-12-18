@@ -36,6 +36,26 @@ export const ELEVENLABS_VOICE_SETTINGS = {
   use_speaker_boost: true,
 } as const;
 
+// ElevenLabs speaks at its natural pace (1.0) by default. Jeff (Dec 18): the hosts are "a little
+// too fast", so the ElevenLabs voices run slightly slower. ElevenLabs accepts 0.7 to 1.2.
+export const ELEVENLABS_BASE_SPEED = 0.95;
+export const ELEVENLABS_SPEED_MIN = 0.7;
+export const ELEVENLABS_SPEED_MAX = 1.2;
+
+/**
+ * ElevenLabs voice_settings.speed for the current host speed. Normally ELEVENLABS_BASE_SPEED; if the
+ * speaking speed was deliberately changed from the default (TTS_SPEED or /admin), it scales in
+ * proportion, clamped to the range ElevenLabs accepts.
+ */
+export function elevenLabsSpeed(base: number = hostSpeed()) {
+  const override = Number(process.env.ELEVENLABS_SPEED);
+  let speed = ELEVENLABS_BASE_SPEED;
+  if (Number.isFinite(override) && override > 0) speed = override;
+  else if (Math.abs(base - DEFAULT_HOST_SPEED) > 0.001) speed = ELEVENLABS_BASE_SPEED * (base / DEFAULT_HOST_SPEED);
+  speed = Math.min(ELEVENLABS_SPEED_MAX, Math.max(ELEVENLABS_SPEED_MIN, speed));
+  return Math.round(speed * 1000) / 1000;
+}
+
 let espeakAvailable: boolean | null = null;
 let ffmpegAvailable: boolean | null = null;
 
@@ -92,23 +112,25 @@ async function durationMs(file: string) {
 }
 
 // Stable disk-cache key for repeatable clips (sponsor reads, vote reminders, intros, station IDs).
-export function clipCacheKey(provider: string, model: string, voiceId: string, text: string) {
+export function clipCacheKey(provider: string, model: string, voiceId: string, text: string, speed?: number) {
   const clean = text.replace(/\s+/g, " ").trim();
+  const pace = speed === undefined ? "" : `\nspeed${speed}`;
   return createHash("sha256")
-    .update(`${provider}\n${model}\n${voiceId}\n${clean}`)
+    .update(`${provider}\n${model}\n${voiceId}${pace}\n${clean}`)
     .digest("hex")
     .slice(0, 24);
 }
 
 export function dialogueCacheKey(
   provider: string,
-  turns: Array<{ model: string; voiceId: string; text: string }>,
+  turns: Array<{ model: string; voiceId: string; text: string; speed?: number }>,
 ) {
   const h = createHash("sha256");
   h.update(`dialogue\n${provider}\n`);
   for (const t of turns) {
     const clean = t.text.replace(/\s+/g, " ").trim();
-    h.update(`${t.model}\n${t.voiceId}\n${clean}\n`);
+    const pace = t.speed === undefined ? "" : `\nspeed${t.speed}`;
+    h.update(`${t.model}\n${t.voiceId}${pace}\n${clean}\n`);
   }
   return h.digest("hex").slice(0, 24);
 }
@@ -134,7 +156,7 @@ async function synthesizeElevenLabsRaw(
     body: JSON.stringify({
       text,
       model_id: model,
-      voice_settings: ELEVENLABS_VOICE_SETTINGS,
+      voice_settings: { ...ELEVENLABS_VOICE_SETTINGS, speed: elevenLabsSpeed() },
     }),
     signal: AbortSignal.timeout(25_000),
   });
@@ -356,7 +378,7 @@ export async function synthesize(
   if (config.elevenLabsApiKey) {
     const model = config.elevenLabsModel;
     const voiceId = elevenLabsVoiceId(role, config);
-    const hash = clipCacheKey("elevenlabs", model, voiceId, clean);
+    const hash = clipCacheKey("elevenlabs", model, voiceId, clean, elevenLabsSpeed());
     const hit = await cached(hash, "cloud").catch(() => null);
     if (hit) return hit;
     if (!canGenerate) return null;
@@ -452,7 +474,7 @@ async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConf
   if (!clean) return null;
   const model = config.elevenLabsModel;
   const voiceId = elevenLabsVoiceId(role, config);
-  const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean);
+  const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean, elevenLabsSpeed());
   const file = path.join(audioDir(), `turn-${hash}.mp3`);
   if (await exists(file)) return file;
   await mkdir(audioDir(), { recursive: true });
@@ -630,6 +652,7 @@ export async function synthesizeDialogue(
         model: config.elevenLabsModel,
         voiceId: elevenLabsVoiceId(t.role, config),
         text: t.text,
+        speed: elevenLabsSpeed(),
       })),
     );
     const hit = await cached(elHash, "cloud").catch(() => null);

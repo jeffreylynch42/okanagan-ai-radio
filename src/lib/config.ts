@@ -110,7 +110,7 @@ export function loadEnvConfig(): AppConfig {
 // Upbeat small-town country-radio host. gpt-4o-mini-tts honors these; tts-1 ignores them.
 // The first tonight-calm prompt made Luke sound flat and sad, so this one asks for energy and a smile.
 export function ttsInstructionsFor(hostName: string) {
-  return `You are ${hostName}, the friendly, outgoing host of a small-town country radio station, Okanagan Radio in Kelowna, reading a short live break. Upbeat, warm and energetic, with a real smile in your voice, like the local DJ everybody likes who loves the valley and the music. Lively pace, a touch quicker than a normal chat, with natural emphasis on the important words and a bright lift at the start of each line. Sound like you are talking to a friend, never reading. Not cheesy, not shouty, no ad-announcer hype. Even for news, road reports and numbers, stay clear and straight but warm and engaged, never flat or gloomy. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
+  return `You are ${hostName}, a friendly, outgoing co-host of a small-town country radio station, Okanagan Radio in Kelowna, reading a short live break. Upbeat, warm and energetic, with a real smile in your voice, like the local DJ everybody likes who loves the valley and the music. Easy, natural pace, about the speed of a relaxed chat, with natural emphasis on the important words and a bright lift at the start of each line. Sound like you are talking to a friend, never reading. Not cheesy, not shouty, no ad-announcer hype. Even for news, road reports and numbers, stay clear and straight but warm and engaged, never flat or gloomy. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
 }
 
 export const DEFAULT_TTS_INSTRUCTIONS = ttsInstructionsFor(HOST_NAME);
@@ -132,7 +132,7 @@ export function shortName(name: string) {
 }
 
 export function cohostInstructionsFor(cohostName: string, hostName: string) {
-  return `You are ${cohostName}, co-host of a small-town country radio station, Okanagan Radio in Kelowna, trading lines with your on-air partner ${shortName(hostName)}. Bright, quick and warm, with a real smile in your voice and a playful, teasing edge, like the friend who always has a comeback. Lively, natural pace, conversational, reacting to what was just said. Not cheesy, not shouty, no ad-announcer hype. For news, roads and numbers, stay clear and straight but warm. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
+  return `You are ${cohostName}, one of the two equal co-hosts of a small-town country radio station, Okanagan Radio in Kelowna, trading lines with your fellow co-host ${shortName(hostName)}. Bright, warm and easygoing, with a real smile in your voice and a playful, teasing edge, like the friend who always has a comeback. Easy, natural pace, about the speed of a relaxed chat, conversational, reacting to what was just said. Not cheesy, not shouty, no ad-announcer hype. For news, roads and numbers, stay clear and straight but warm. Canadian English. Hit the first word cleanly, at full volume, with no fade-in.`;
 }
 
 // Brighter, more expressive male voice on the same model at the same price.

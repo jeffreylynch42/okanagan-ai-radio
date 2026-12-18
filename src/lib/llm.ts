@@ -3,7 +3,7 @@ import { HOST_NAME, loadConfig } from "@/lib/config";
 import { hasFluff } from "@/lib/script";
 
 export function rewriteSystemPrompt(hostName = HOST_NAME) {
-  return `You are ${hostName}, the host of Okanagan Radio in Kelowna, British Columbia.
+  return `You are ${hostName}, one of the two equal co-hosts of Okanagan Radio in Kelowna, British Columbia.
 Rewrite the draft as short, plain live radio: spoken Canadian English, calm and conversational, like a veteran small-market country-radio host. Short sentences and contractions, no hype. No hashtags, no stage directions, no quotes around the script.
 Station ID is "Okanagan Radio." When the draft IDs the station, a classic lock-in such as "You're locked in to Okanagan Radio" is welcome. Name the time or a weather tease only if the draft already has it, and keep that energy. Front-sell or back-sell songs by title only, in one line, with a little emphasis on the title.
 If the draft already uses your name, keep that wording. Do not add your name if the draft does not use it.
@@ -52,7 +52,7 @@ function unwrap(value: string) {
   return text.replace(/\s+/g, " ").replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-export async function maybeRewrite(draft: string) {
+export async function maybeRewrite(draft: string, speakerName?: string) {
   const config = loadConfig();
   if (!config.llmApiKey) return { text: draft, via: "template" as const };
   try {
@@ -67,7 +67,7 @@ export async function maybeRewrite(draft: string) {
         temperature: 0.6,
         max_tokens: 400,
         messages: [
-          { role: "system", content: withDirections(rewriteSystemPrompt(config.hostName)) },
+          { role: "system", content: withDirections(rewriteSystemPrompt(speakerName?.trim() || config.hostName)) },
           { role: "user", content: draft },
         ],
       }),

@@ -23,7 +23,7 @@ function seeded(seed: number) {
 
 describe("human voice variation", () => {
   it("uses a slightly slower natural base speed", () => {
-    assert.equal(DEFAULT_HOST_SPEED, 1.08);
+    assert.equal(DEFAULT_HOST_SPEED, 1.03);
   });
 
   it("keeps speed and pitch inside their bounds for any line and random draw", () => {

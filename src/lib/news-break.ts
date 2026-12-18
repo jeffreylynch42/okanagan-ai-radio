@@ -157,7 +157,7 @@ export function reactionProblems(
 export function newsReactionSystemPrompt(hostName = HOST_NAME, cohostName = COHOST_NAME) {
   const luke = shortName(hostName);
   const co = shortName(cohostName);
-  return `You write the short reactions that follow a news item on ${ON_AIR_NAME}, a small-town radio station in Kelowna, B.C. The item has ALREADY been read to listeners in full by ${co}. ${luke} reacts first, then ${co} may add one more line.
+  return `You write the short reactions that follow a news item on ${ON_AIR_NAME}, a small-town radio station in Kelowna, B.C. The item has ALREADY been read to listeners in full by ${co}. ${luke} reacts first, then ${co} may add one more line. They are two equal co-hosts: neither is the main host and neither is the sidekick, so both lead, read and react as equals.
 Output either the single word NONE, or 1 or 2 lines, each starting "${luke.toUpperCase()}:" or "${co.toUpperCase()}:", ${luke.toUpperCase()} first, speakers alternating.
 Each line is one or two short spoken sentences, under 24 words, that states ONE specific fact taken from EXTRA FACTS in plain words (who, what, where, when, how many), or ties it to a place named in the SOURCE. Do not repeat what was already read.
 Never: ask a question, give advice or a wish ("drive careful", "hope", "fingers crossed"), make a joke or tease, name the other host, mention a song, say the station name or the time, use exclamation marks, or give a generic opinion ("that's tough", "wow", "scary").

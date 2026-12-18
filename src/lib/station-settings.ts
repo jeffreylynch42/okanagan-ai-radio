@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { rename, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { loadEnvConfig } from "@/lib/config";
-import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
+import { DEFAULT_HOST_SPEED, PREVIOUS_DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
 
 export const SETTINGS_VOICES = [
   "alloy",
@@ -108,7 +108,10 @@ function sanitizeStored(raw: Record<string, unknown>): SettingsOverrides {
     }
     out[key] = host;
   }
-  if (typeof raw.hostSpeed === "number" && raw.hostSpeed >= SPEED_MIN && raw.hostSpeed <= SPEED_MAX) out.hostSpeed = raw.hostSpeed;
+  if (typeof raw.hostSpeed === "number" && raw.hostSpeed >= SPEED_MIN && raw.hostSpeed <= SPEED_MAX) {
+    // A saved 1.08 is the pre-Dec 18 default; let it follow the slightly calmer new default.
+    if (raw.hostSpeed !== PREVIOUS_DEFAULT_HOST_SPEED) out.hostSpeed = raw.hostSpeed;
+  }
   if (typeof raw.extraDirections === "string") out.extraDirections = raw.extraDirections;
   for (const key of ["callinTopicsEnabled", "voteRemindersEnabled", "localUpdatesEnabled"] as const) {
     if (typeof raw[key] === "boolean") out[key] = raw[key];
@@ -118,7 +121,7 @@ function sanitizeStored(raw: Record<string, unknown>): SettingsOverrides {
 
 function envHostSpeed() {
   const raw = Number(process.env.TTS_SPEED);
-  if (Number.isFinite(raw) && raw >= 0.75 && raw <= 1.5) return raw;
+  if (Number.isFinite(raw) && raw >= 0.75 && raw <= 1.5 && raw !== PREVIOUS_DEFAULT_HOST_SPEED) return raw;
   return DEFAULT_HOST_SPEED;
 }
 
