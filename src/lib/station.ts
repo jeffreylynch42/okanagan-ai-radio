@@ -51,6 +51,15 @@ import { loadTopicState, saveTopicState, topicDue, TOPIC_RETRY_MS, type TopicSta
 import type { ContentBrief, Story, PublicSegment, PublicState, PublicTrack } from "@/lib/types";
 import { votableTrackId } from "@/lib/votes";
 import { startListening, stopListening, type SessionEvent } from "@/lib/listeners";
+import {
+  afterSponsorAired,
+  loadSponsorState,
+  pickSponsorRead,
+  saveSponsorState,
+  sponsorDue,
+  sponsorScript,
+  type SponsorState,
+} from "@/lib/sponsors";
 
 const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "song"] as const;
 const VERSION = 7;
@@ -185,6 +194,8 @@ class Station {
   private topicState: TopicState = loadTopicState();
   private topicLastTryAt = 0;
   private topicInviteIndex = 0;
+  // Sponsor ad reads: songs since the last read, rotation bag (persisted in sponsors.json).
+  private sponsors: SponsorState = loadSponsorState();
 
 
   start() {
@@ -539,6 +550,7 @@ class Station {
       const song = Math.max(1000, slot.choice.durationMs);
       if (underrun) {
         this.segments.push(this.rememberSong(slot.choice, base));
+        this.noteSongBooked();
         return;
       }
       let script = this.composeIntroScript(slot.choice);
@@ -560,6 +572,7 @@ class Station {
         // Do not consume a host credit for a break nobody heard.
         this.segments.push(this.skippedSegment("intro", `Introducing ${slot.choice.title}`, base, introMs));
         this.segments.push(this.rememberSong(slot.choice, songStart));
+        this.noteSongBooked();
         return;
       }
       const intro = await this.introSegment(slot.choice, Math.max(base, now), script);
@@ -571,6 +584,7 @@ class Station {
       this.noteHostScript(script);
       this.segments.push(intro);
       this.segments.push(this.rememberSong(slot.choice, intro.startTime + intro.durationMs));
+      this.noteSongBooked();
       console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
       return;
     }
@@ -584,6 +598,18 @@ class Station {
       return;
     }
     const start = Math.max(base, now);
+    // Sponsor read on an ordinary host break (never on a listener call-in or typed request slot,
+    // which takeSlot hands out before this point).
+    if (slot.topic === "update" && sponsorDue(this.sponsors, start)) {
+      const sponsor = await this.sponsorSegment(start).catch((error: unknown) => {
+        console.error("[radio] sponsor read failed", error);
+        return null;
+      });
+      if (sponsor) {
+        this.segments.push(sponsor);
+        return;
+      }
+    }
     if (slot.topic === "update" && this.topicSegmentDue(start)) {
       const topic = await this.topicSegment(start).catch((error: unknown) => {
         console.error("[radio] call-in topic failed", error);
@@ -603,6 +629,7 @@ class Station {
       console.error("[radio] talk failed", error);
       const choice = this.fallbackChoice();
       this.segments.push(this.rememberSong(choice, start));
+      this.noteSongBooked();
     }
   }
 
@@ -725,6 +752,46 @@ class Station {
       console.error("[radio] call-in failed", error);
       this.segments.push(this.rememberSong(this.fallbackChoice(), start));
     }
+  }
+
+  // A sponsor ad read: solo by either host, or a quick two-host exchange. Null if no voice came
+  // back, and then the normal host break airs instead (the read stays due).
+  private async sponsorSegment(startTime: number): Promise<Segment | null> {
+    const picked = pickSponsorRead(this.sponsors);
+    if (!picked) return null;
+    const config = loadConfig();
+    const { sponsor, read } = picked;
+    let audioUrl: string | null = null;
+    let durationMs = 0;
+    if (read.style === "duo" && read.turns.length > 1) {
+      const audio = await synthesizeDialogue(read.turns.map((t) => ({ role: t.speaker, text: t.text })));
+      if (!audio) return null;
+      audioUrl = audio.url;
+      durationMs = audio.durationMs;
+      this.lastEngine = audio.engine;
+    } else {
+      const text = read.turns.map((t) => t.text).join(" ");
+      const spoken = await this.speak(text, read.style === "cohost" ? "cohost" : "host");
+      if (!spoken.audioUrl) return null;
+      audioUrl = spoken.audioUrl;
+      durationMs = spoken.durationMs;
+    }
+    this.sponsors = afterSponsorAired(this.sponsors, read.id, picked.bag, startTime);
+    void saveSponsorState(this.sponsors);
+    console.log(`[radio] sponsor ${sponsor.id} read "${read.id}" (${read.style}, ${Math.round(durationMs / 1000)}s)`);
+    return {
+      id: randomUUID(),
+      kind: "talk",
+      topic: "sponsor",
+      title: sponsor.title,
+      script: sponsorScript(read, config.hostName, config.cohostName),
+      audioUrl,
+      startTime,
+      durationMs,
+      track: null,
+      stories: [],
+      request: null,
+    };
   }
 
   private skippedSegment(topic: string, title: string, startTime: number, durationMs: number): Segment {
@@ -887,6 +954,11 @@ class Station {
       stories: [],
       request: null,
     };
+  }
+
+  private noteSongBooked() {
+    this.sponsors = { ...this.sponsors, songsSinceLast: this.sponsors.songsSinceLast + 1 };
+    void saveSponsorState(this.sponsors);
   }
 
   private rememberSong(choice: Choice, startTime: number): Segment {

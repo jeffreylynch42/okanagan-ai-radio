@@ -30,6 +30,8 @@ function topicLabel(topic: string) {
       return "Caller on the line";
     case "banter":
       return "From the booth";
+    case "sponsor":
+      return "Sponsor message";
     case "id":
       return "Station ID";
     default:
