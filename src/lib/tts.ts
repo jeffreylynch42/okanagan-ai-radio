@@ -6,9 +6,11 @@ import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
 import { parseFile } from "music-metadata";
-import { loadConfig } from "@/lib/config";
+import { loadConfig, type AppConfig } from "@/lib/config";
 import { ffmpegBin } from "@/lib/ffmpeg";
 import { libraryRoot } from "@/lib/library";
+import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
+import { INNER_PAUSE_KEEP_S, INNER_PAUSE_TRIGGER_S, lineVariation, pitchFilter } from "@/lib/voice-human";
 
 const exec = promisify(execFile);
 
@@ -17,6 +19,22 @@ export type SynthResult = {
   durationMs: number;
   engine: "cloud" | "espeak";
 };
+
+export type VoiceRole = "host" | "cohost";
+
+export type SynthOptions = {
+  /** Active live listener count; when <= 0, fresh synthesis is skipped (cached clips still replay). */
+  activeListeners?: number;
+  /** Explicit override to allow or block fresh synthesis (e.g. true for admin previews). */
+  allowGenerate?: boolean;
+};
+
+export const ELEVENLABS_VOICE_SETTINGS = {
+  stability: 0.48,
+  similarity_boost: 0.78,
+  style: 0.18,
+  use_speaker_boost: true,
+} as const;
 
 let espeakAvailable: boolean | null = null;
 let ffmpegAvailable: boolean | null = null;
@@ -39,11 +57,23 @@ async function commandExists(command: string) {
 }
 
 export async function availableVoice(): Promise<"cloud" | "espeak" | "browser"> {
-  if (loadConfig().ttsApiKey) return "cloud";
+  const config = loadConfig();
+  if (config.elevenLabsApiKey || config.ttsApiKey) return "cloud";
   if (espeakAvailable ?? (espeakAvailable = await commandExists(process.env.ESPEAK_BIN || "espeak-ng"))) {
     return "espeak";
   }
   return "browser";
+}
+
+export function shouldGenerateFreshTts(options?: SynthOptions): boolean {
+  if (options?.allowGenerate === false) return false;
+  if (options?.allowGenerate === true) return true;
+  if (typeof options?.activeListeners === "number" && options.activeListeners <= 0) return false;
+  return true;
+}
+
+export function elevenLabsVoiceId(role: VoiceRole, config: Pick<AppConfig, "elevenLabsVoiceWhiskey" | "elevenLabsVoiceJrock"> = loadConfig()): string {
+  return role === "cohost" ? config.elevenLabsVoiceJrock : config.elevenLabsVoiceWhiskey;
 }
 
 // Leading pad so a late start or MP3 encoder delay does not eat the first word.
@@ -61,7 +91,103 @@ async function durationMs(file: string) {
   return Math.round(seconds * 1000);
 }
 
+// Stable disk-cache key for repeatable clips (sponsor reads, vote reminders, intros, station IDs).
+export function clipCacheKey(provider: string, model: string, voiceId: string, text: string) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return createHash("sha256")
+    .update(`${provider}\n${model}\n${voiceId}\n${clean}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+export function dialogueCacheKey(
+  provider: string,
+  turns: Array<{ model: string; voiceId: string; text: string }>,
+) {
+  const h = createHash("sha256");
+  h.update(`dialogue\n${provider}\n`);
+  for (const t of turns) {
+    const clean = t.text.replace(/\s+/g, " ").trim();
+    h.update(`${t.model}\n${t.voiceId}\n${clean}\n`);
+  }
+  return h.digest("hex").slice(0, 24);
+}
+
 type CloudVoice = { model: string; voice: string; instructions: string; speed?: number; pitch?: number };
+
+// ElevenLabs primary synthesis. Never applies asetrate/atempo pitch shifting so voices stay natural.
+async function synthesizeElevenLabsRaw(
+  text: string,
+  target: string,
+  voiceId: string,
+  model: string,
+  config: AppConfig,
+) {
+  const url = `${config.elevenLabsBaseUrl}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "xi-api-key": config.elevenLabsApiKey,
+      "Content-Type": "application/json",
+      Accept: "audio/mpeg",
+    },
+    body: JSON.stringify({
+      text,
+      model_id: model,
+      voice_settings: ELEVENLABS_VOICE_SETTINGS,
+    }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!response.ok) throw new Error(`elevenlabs tts ${response.status} ${model} ${voiceId}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length) throw new Error(`elevenlabs tts empty audio ${model} ${voiceId}`);
+  await writeFile(target, bytes);
+  await tightenPauses(target);
+}
+
+// Clean broadcast loudness normalization (-16 LUFS) + lead-in pad without pitch/timbre distortion.
+async function normalizeAndPad(file: string, ms = TTS_LEAD_IN_MS) {
+  const tmp = `${file}.norm.mp3`;
+  try {
+    const lufs = await measureLufs(file);
+    const gain = lufs === null ? 0 : Math.round(Math.max(-12, Math.min(12, DIALOGUE_TARGET_LUFS - lufs)) * 10) / 10;
+    const filters = [
+      gain !== 0 ? `volume=${gain}dB` : null,
+      `adelay=${ms}:all=true`,
+      "alimiter=limit=0.95:level=false",
+    ]
+      .filter(Boolean)
+      .join(",");
+    await exec(
+      ffmpegBin(),
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        file,
+        "-af",
+        filters,
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        tmp,
+      ],
+      { timeout: 25_000 },
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.error("[radio] could not normalize/pad speech clip", error);
+    await unlinkQuiet(tmp);
+    await padLeadingSilence(file, ms);
+  }
+}
 
 async function synthesizeCloud(text: string, target: string, voice: CloudVoice) {
   const config = loadConfig();
@@ -169,11 +295,8 @@ async function cached(
   return null;
 }
 
-export type VoiceRole = "host" | "cohost";
-
 export { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
-import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
-import { INNER_PAUSE_KEEP_S, INNER_PAUSE_TRIGGER_S, lineVariation, pitchFilter } from "@/lib/voice-human";
+
 // Added to whatever voice instructions are configured, so it applies even when they are set in env.
 export const PACE_INSTRUCTIONS =
   " Delivery: upbeat, friendly commercial radio pace, natural and conversational, with natural breaths and subtle pitch inflection. Keep every word clear.";
@@ -219,10 +342,37 @@ function fallbackVoice(): CloudVoice {
   return { model: "tts-1", voice: "onyx", instructions: "", speed: 1.08 };
 }
 
-export async function synthesize(text: string, role: VoiceRole = "host"): Promise<SynthResult | null> {
+export async function synthesize(
+  text: string,
+  role: VoiceRole = "host",
+  options?: SynthOptions,
+): Promise<SynthResult | null> {
   const config = loadConfig();
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 1800);
   if (!clean) return null;
+  const canGenerate = shouldGenerateFreshTts(options);
+
+  // 1. ElevenLabs primary TTS (natural voice, no pitch-shift filter, persistent clip cache).
+  if (config.elevenLabsApiKey) {
+    const model = config.elevenLabsModel;
+    const voiceId = elevenLabsVoiceId(role, config);
+    const hash = clipCacheKey("elevenlabs", model, voiceId, clean);
+    const hit = await cached(hash, "cloud").catch(() => null);
+    if (hit) return hit;
+    if (!canGenerate) return null;
+    const mp3Path = path.join(audioDir(), `${hash}.mp3`);
+    try {
+      await mkdir(audioDir(), { recursive: true });
+      await synthesizeElevenLabsRaw(clean, mp3Path, voiceId, model, config);
+      await normalizeAndPad(mp3Path);
+      return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
+    } catch (error) {
+      await unlinkQuiet(mp3Path);
+      console.error("[radio] elevenlabs tts failed, falling back to openai", model, voiceId, error);
+    }
+  }
+
+  // 2. OpenAI TTS fallback (when ElevenLabs is unset or returns an error / quota exhaustion).
   if (config.ttsApiKey) {
     const tries: CloudVoice[] = [primaryVoice(role, clean)];
     if (tries[0]!.model !== "tts-1" || tries[0]!.voice !== "onyx") tries.push(fallbackVoice());
@@ -230,20 +380,25 @@ export async function synthesize(text: string, role: VoiceRole = "host"): Promis
       const hash = cacheKey("cloud-human1", voice.model, voice.voice, baseInstructions(role, voice), clean, hostSpeed());
       const hit = await cached(hash, "cloud").catch(() => null);
       if (hit) return hit;
+      if (!canGenerate) return null;
+      const mp3Path = path.join(audioDir(), `${hash}.mp3`);
       try {
-        const mp3Path = path.join(audioDir(), `${hash}.mp3`);
         await mkdir(audioDir(), { recursive: true });
         await synthesizeCloud(clean, mp3Path, voice);
         return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
       } catch (error) {
+        await unlinkQuiet(mp3Path);
         console.error("[radio] cloud tts failed", voice.model, voice.voice, error);
       }
     }
   }
+
+  // 3. Local espeak fallback.
   if (espeakAvailable ?? (espeakAvailable = await commandExists(process.env.ESPEAK_BIN || "espeak-ng"))) {
     const hash = cacheKey("espeak", "espeak", "espeak", "", clean);
     const hit = await cached(hash, "espeak").catch(() => null);
     if (hit) return hit;
+    if (!canGenerate) return null;
     try {
       const mp3Path = path.join(audioDir(), `${hash}.mp3`);
       const wavPath = path.join(audioDir(), `${hash}.wav`);
@@ -282,7 +437,7 @@ export function mediaPath(name: string) {
 
 // ---------- two-voice breaks ----------
 
-// Loudness every dialogue turn is matched to, so Luke and his co-host sit at the same level.
+// Loudness every dialogue turn is matched to, so both co-hosts sit at the same level.
 export const DIALOGUE_TARGET_LUFS = -16;
 // Silence between turns, on top of whatever natural lead the next clip has. Short, so it
 // plays like a quick reaction rather than two separate recordings.
@@ -291,6 +446,24 @@ export const DIALOGUE_GAP_MS = 170;
 const TAIL_KEEP_S = 0.06;
 
 export type DialogueTurn = { role: VoiceRole; text: string };
+
+async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConfig): Promise<string | null> {
+  const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
+  if (!clean) return null;
+  const model = config.elevenLabsModel;
+  const voiceId = elevenLabsVoiceId(role, config);
+  const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean);
+  const file = path.join(audioDir(), `turn-${hash}.mp3`);
+  if (await exists(file)) return file;
+  await mkdir(audioDir(), { recursive: true });
+  try {
+    await synthesizeElevenLabsRaw(clean, file, voiceId, model, config);
+    return file;
+  } catch (error) {
+    await unlinkQuiet(file);
+    throw error;
+  }
+}
 
 async function cloudClip(text: string, role: VoiceRole): Promise<string | null> {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
@@ -335,7 +508,7 @@ export async function measureLufs(file: string): Promise<number | null> {
   }
 }
 
-// Gentle per-line pitch shift that keeps the tempo. Never touches the lead-in, which is added later.
+// Gentle per-line pitch shift that keeps the tempo. Only used for OpenAI fallback; never used for ElevenLabs.
 async function shiftPitch(file: string, factor: number) {
   try {
     const sampleRate = (await parseFile(file)).format.sampleRate || 24000;
@@ -438,16 +611,55 @@ function dialogueKey(turns: DialogueTurn[]) {
   return h.digest("hex").slice(0, 24);
 }
 
-// A two-voice break as one clip. Returns null (and the caller airs the single-host line)
-// when cloud voices are not configured or any turn fails.
-export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthResult | null> {
+// A two-voice break as one clip. Tries ElevenLabs primary first (no pitch shift), then falls
+// back to OpenAI TTS if ElevenLabs is unset or fails. Returns null when no cloud voice is
+// configured, when fresh synthesis is gated off (0 listeners) and uncached, or when all providers fail.
+export async function synthesizeDialogue(
+  turns: DialogueTurn[],
+  options?: SynthOptions,
+): Promise<SynthResult | null> {
   const config = loadConfig();
-  if (!config.ttsApiKey || !turns.length) return null;
+  if ((!config.elevenLabsApiKey && !config.ttsApiKey) || !turns.length) return null;
+  const canGenerate = shouldGenerateFreshTts(options);
+
+  // 1. ElevenLabs primary two-voice synthesis.
+  if (config.elevenLabsApiKey) {
+    const elHash = dialogueCacheKey(
+      "elevenlabs",
+      turns.map((t) => ({
+        model: config.elevenLabsModel,
+        voiceId: elevenLabsVoiceId(t.role, config),
+        text: t.text,
+      })),
+    );
+    const hit = await cached(elHash, "cloud").catch(() => null);
+    if (hit) return hit;
+    if (!canGenerate) return null;
+    const files: string[] = [];
+    try {
+      for (const t of turns) {
+        const file = await elevenLabsTurnClip(t.text, t.role, config);
+        if (!file) throw new Error("empty dialogue turn");
+        files.push(file);
+      }
+      const target = path.join(audioDir(), `${elHash}.mp3`);
+      await joinTurns(files, target);
+      for (const file of files) await unlinkQuiet(file);
+      return { url: `/api/media/${elHash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
+    } catch (error) {
+      for (const file of files) await unlinkQuiet(file);
+      console.error("[radio] elevenlabs dialogue tts failed, falling back to openai", error);
+    }
+  }
+
+  // 2. OpenAI TTS fallback.
+  if (!config.ttsApiKey) return null;
   const hash = dialogueKey(turns);
   const hit = await cached(hash, "cloud").catch(() => null);
   if (hit) return hit;
+  if (!canGenerate) return null;
+  const files: string[] = [];
   try {
-    const files: string[] = [];
     for (const t of turns) {
       const file = await cloudClip(t.text, t.role);
       if (!file) return null;
@@ -458,6 +670,7 @@ export async function synthesizeDialogue(turns: DialogueTurn[]): Promise<SynthRe
     for (const file of files) await unlinkQuiet(file);
     return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
   } catch (error) {
+    for (const file of files) await unlinkQuiet(file);
     console.error("[radio] dialogue tts failed", error);
     return null;
   }

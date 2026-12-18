@@ -19,6 +19,11 @@ export type AppConfig = {
   ttsModel: string;
   ttsVoice: string;
   ttsInstructions: string;
+  elevenLabsApiKey: string;
+  elevenLabsBaseUrl: string;
+  elevenLabsModel: string;
+  elevenLabsVoiceWhiskey: string;
+  elevenLabsVoiceJrock: string;
   cohostName: string;
   cohostVoice: string;
   cohostInstructions: string;
@@ -38,6 +43,13 @@ function num(value: string | undefined, fallback: number) {
 // On-air DJ name. Override with the HOST_NAME env var.
 export const HOST_NAME = "Lakeshore Luke";
 
+// ElevenLabs Starter defaults (0.5 credits/char on eleven_turbo_v2_5).
+// Whiskey Neeks (host): Jessica — playful, bright, warm conversational North American female.
+// J Rock (cohost): Chris — charming, down-to-earth conversational North American male.
+export const DEFAULT_ELEVENLABS_MODEL = "eleven_turbo_v2_5";
+export const DEFAULT_ELEVENLABS_VOICE_WHISKEY = "cgSgspJ2msm6clMCkdW9";
+export const DEFAULT_ELEVENLABS_VOICE_JROCK = "iP95p4xoKVk53GoZ742B";
+
 export function loadConfig(): AppConfig {
   return applyStationSettings(loadEnvConfig());
 }
@@ -54,6 +66,8 @@ export function loadEnvConfig(): AppConfig {
   const ttsKey = ttsDisabled
     ? ""
     : (process.env.TTS_API_KEY?.trim() || (llmIsOpenAi && !process.env.TTS_BASE_URL ? llmKey : ""));
+  const elevenLabsKey = ttsDisabled ? "" : (process.env.ELEVENLABS_API_KEY?.trim() ?? "");
+  const elevenLabsBase = (process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io/v1").replace(/\/$/, "");
 
   return {
     stationName: process.env.STATION_NAME?.trim() || "Okanagan AI Radio",
@@ -72,6 +86,11 @@ export function loadEnvConfig(): AppConfig {
     ttsApiKey: ttsKey,
     ttsBaseUrl: ttsBase,
     ...ttsChoice(),
+    elevenLabsApiKey: elevenLabsKey,
+    elevenLabsBaseUrl: elevenLabsBase,
+    elevenLabsModel: process.env.ELEVENLABS_MODEL?.trim() || DEFAULT_ELEVENLABS_MODEL,
+    elevenLabsVoiceWhiskey: process.env.ELEVENLABS_VOICE_WHISKEY?.trim() || DEFAULT_ELEVENLABS_VOICE_WHISKEY,
+    elevenLabsVoiceJrock: process.env.ELEVENLABS_VOICE_JROCK?.trim() || DEFAULT_ELEVENLABS_VOICE_JROCK,
     ttsInstructions: process.env.TTS_INSTRUCTIONS?.trim() || ttsInstructionsFor(hostName),
     cohostName: process.env.COHOST_NAME?.trim() || COHOST_NAME,
     // Same model and price as Luke, a clearly different (female) voice.

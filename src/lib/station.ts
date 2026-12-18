@@ -216,12 +216,20 @@ class Station {
     this.timer = null;
   }
 
+  private pruneListeners(now = Date.now()) {
+    for (const [key, seen] of this.listeners) {
+      if (now - seen > LISTENER_TTL_MS) this.listeners.delete(key);
+    }
+  }
+
   private hasAudience() {
+    this.pruneListeners();
     this.pruneStreamListeners();
     return this.listeners.size > 0 || this.streamListeners.size > 0;
   }
 
   private audienceCount() {
+    this.pruneListeners();
     this.pruneStreamListeners();
     const ids = new Set([...this.listeners.keys(), ...this.streamListeners.keys()]);
     return ids.size;
@@ -660,7 +668,8 @@ class Station {
       const at = options.at ?? Date.now();
       const tagline = taglineDue(this.taglineLastSaid, at, loadConfig().timezone);
       const turns = withCohostOpener(written.turns, tagline);
-      const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+      const synthOpts = options.commit === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
+      const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
       if (!audio) return null;
       if (tagline && options.commit !== false) this.recordTagline(at);
       this.duoCount += 1;
@@ -764,7 +773,7 @@ class Station {
     let audioUrl: string | null = null;
     let durationMs = 0;
     if (read.style === "duo" && read.turns.length > 1) {
-      const audio = await synthesizeDialogue(read.turns.map((t) => ({ role: t.speaker, text: t.text })));
+      const audio = await synthesizeDialogue(read.turns.map((t) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
       if (!audio) return null;
       audioUrl = audio.url;
       durationMs = audio.durationMs;
@@ -1171,7 +1180,8 @@ class Station {
       console.log(`[radio] news break stays a clean read (${structure.join(", ")})`);
       return { reason: structure.join(", ") } as const;
     }
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    const synthOpts = options.commitTagline === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
     if (!audio) return { reason: "voice failed" } as const;
     if (tagline && options.commitTagline !== false) this.recordTagline(at);
     this.duoCount += 1;
@@ -1280,7 +1290,7 @@ class Station {
     // Jamie's tagline only when it is due, as in every other segment.
     const tagline = taglineDue(this.taglineLastSaid, startTime, config.timezone);
     const turns = withCohostOpener<Turn>(built.turns, tagline);
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
     if (!audio) {
       console.log("[radio] call-in topic skipped (voice failed)");
       return null;
@@ -1316,7 +1326,7 @@ class Station {
     if (!built.story || !built.parts) return { ok: false as const, reason: built.reasons.join("; ") || "no funny real story available", candidates: built.candidates };
     const config = loadConfig();
     const turns = withCohostOpener<Turn>(built.turns, false);
-    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })));
+    const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), { allowGenerate: true });
     return {
       ok: Boolean(audio),
       story: { title: built.story.title, url: built.story.url, source: built.story.source, region: built.story.region },
@@ -1341,7 +1351,7 @@ class Station {
   }
 
   private async speak(script: string, role: VoiceRole = "host") {
-    const audio = await synthesize(script, role);
+    const audio = await synthesize(script, role, { activeListeners: this.audienceCount() });
     if (audio) {
       this.lastEngine = audio.engine;
       return { audioUrl: audio.url, durationMs: audio.durationMs };
