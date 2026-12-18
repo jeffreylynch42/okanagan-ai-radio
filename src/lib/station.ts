@@ -1,4 +1,5 @@
 import { stationSettingsModule } from "@/lib/station-settings-bridge";
+import { creditSoloScript, soloRoleForTurn } from "@/lib/host-balance";
 import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import { rename, writeFile } from "fs/promises";
@@ -163,7 +164,21 @@ class Station {
   private idleCount = 0;
   private updateCount = 0;
   private duoCount = 0;
-  private introCount = 0;
+  // Counts solo host breaks so Host 1 and Host 2 take turns reading them.
+  private soloTurn = 0;
+
+  private async speakSolo(script: string, at: number): Promise<{ audioUrl: string | null; durationMs: number; script: string; role: VoiceRole }> {
+    const config = loadConfig();
+    const role = soloRoleForTurn(this.soloTurn++, config.banterEnabled);
+    let text = creditSoloScript(script, role, config.hostName, config.cohostName);
+    // A solo break read by the co-host carries his tagline only when it is due.
+    const tagline = role === "cohost" && taglineDue(this.taglineLastSaid, at, config.timezone);
+    if (role === "cohost") text = withCohostOpenerText(text, tagline);
+    const spoken = await this.speak(text, role);
+    if (tagline && spoken.audioUrl) this.recordTagline(at);
+    console.log(`[radio] solo break read by ${role === "cohost" ? config.cohostName : config.hostName}`);
+    return { ...spoken, script: text, role };
+  }
   // Vote reminders: when one last aired and which line it was (persisted in vote-reminder.json).
   private voteReminder: VoteReminderState = loadVoteReminderState();
   // Call-in topic segments: last aired time and stories already used (persisted in callin-topic.json).
@@ -644,14 +659,22 @@ class Station {
     if (!file || !existsSync(file)) return;
     const hostName = loadConfig().hostName;
     const label = callin.name ? `Caller: ${callin.name}` : "Caller on the line";
+    // One host handles a call: the intro and the thank-you are read by the same voice, alternating per call.
+    const config0 = loadConfig();
+    const callRole = soloRoleForTurn(this.soloTurn++, config0.banterEnabled);
     const talk = async (script: string, at: number): Promise<Segment> => {
-      const spoken = await this.speak(script);
+      let text = creditSoloScript(script, callRole, config0.hostName, config0.cohostName);
+      const tagline = callRole === "cohost" && taglineDue(this.taglineLastSaid, at, config0.timezone);
+      if (callRole === "cohost") text = withCohostOpenerText(text, tagline);
+      const base = await this.speak(text, callRole);
+      if (tagline && base.audioUrl) this.recordTagline(at);
+      const spoken = { ...base, script: text };
       return {
         id: randomUUID(),
         kind: "talk",
         topic: "callin",
         title: label,
-        script,
+        script: spoken.script,
         audioUrl: spoken.audioUrl,
         startTime: at,
         durationMs: spoken.durationMs,
@@ -848,15 +871,9 @@ class Station {
   }
 
   private async introSegment(choice: Choice, startTime: number, script: string): Promise<Segment> {
-    // Intros that do not name Luke alternate between the two hosts, so both voices are heard solo too.
-    const config = loadConfig();
-    const role: VoiceRole =
-      config.banterEnabled && !mentionsHost(script, config.hostName) && this.introCount++ % 2 === 1 ? "cohost" : "host";
-    // A solo intro read by Jamie carries her tagline only when it is due.
-    const tagline = role === "cohost" && taglineDue(this.taglineLastSaid, startTime, config.timezone);
-    const spokenText = role === "cohost" ? withCohostOpenerText(script, tagline) : script;
-    const spoken = await this.speak(spokenText, role);
-    if (tagline && spoken.audioUrl) this.recordTagline(startTime);
+    // Song intros alternate between the two hosts, each introducing himself by his own name.
+    const spoken = await this.speakSolo(script, startTime);
+    const spokenText = spoken.script;
     return {
       id: randomUUID(),
       kind: "talk",
@@ -1037,7 +1054,8 @@ class Station {
     const rewritten =
       active === "id" || active === "update" || active === "request" ? { text: draft } : await maybeRewrite(draft);
     this.lastHostMentioned = mentionsHost(rewritten.text, config.hostName);
-    const spoken = await this.speak(rewritten.text);
+    const spoken = await this.speakSolo(rewritten.text, startTime);
+    rewritten.text = spoken.script;
     if (request) {
       const queued = this.requests.find((item) => item.id === request.id);
       if (queued) {
