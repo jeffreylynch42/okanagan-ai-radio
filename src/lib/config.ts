@@ -45,10 +45,12 @@ export const HOST_NAME = "Lakeshore Luke";
 
 // ElevenLabs Starter defaults (0.5 credits/char on eleven_turbo_v2_5).
 // Whiskey Neeks (host): Jessica — playful, bright, warm conversational North American female.
-// J Rock (cohost): Chris — charming, down-to-earth conversational North American male.
+// J Rock (cohost): Roger, laid-back, casual American conversational male (was Chris).
 export const DEFAULT_ELEVENLABS_MODEL = "eleven_turbo_v2_5";
 export const DEFAULT_ELEVENLABS_VOICE_WHISKEY = "cgSgspJ2msm6clMCkdW9";
-export const DEFAULT_ELEVENLABS_VOICE_JROCK = "iP95p4xoKVk53GoZ742B";
+// J Rock (cohost): Roger, laid-back, casual and resonant American conversational male. Replaced Chris
+// (iP95p4xoKVk53GoZ742B) on Dec 18 2026 after Jeff said J Rock sounded "way too robotic".
+export const DEFAULT_ELEVENLABS_VOICE_JROCK = "CwhRBWXzGAHq8TQ4Fs17";
 
 export function loadConfig(): AppConfig {
   return applyStationSettings(loadEnvConfig());

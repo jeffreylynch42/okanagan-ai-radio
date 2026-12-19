@@ -10,7 +10,7 @@ import { loadConfig, type AppConfig } from "@/lib/config";
 import { ffmpegBin } from "@/lib/ffmpeg";
 import { libraryRoot } from "@/lib/library";
 import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
-import { INNER_PAUSE_KEEP_S, INNER_PAUSE_TRIGGER_S, lineVariation, pitchFilter } from "@/lib/voice-human";
+import { INNER_PAUSE_KEEP_S, INNER_PAUSE_TRIGGER_S, elevenLabsLineVariation, lineVariation, pitchFilter } from "@/lib/voice-human";
 
 const exec = promisify(execFile);
 
@@ -39,6 +39,9 @@ export const ELEVENLABS_VOICE_SETTINGS = {
 // ElevenLabs speaks at its natural pace (1.0) by default. Jeff (Dec 18): the hosts are "a little
 // too fast", so the ElevenLabs voices run slightly slower. ElevenLabs accepts 0.7 to 1.2.
 export const ELEVENLABS_BASE_SPEED = 0.95;
+// Bumped when the ElevenLabs delivery changes (Dec 18 evening: per-line stability/style/speed and
+// dialogue continuity), so clips cached with the old fixed settings are regenerated.
+const EL_DELIVERY_TAG = "\ndelivery2";
 export const ELEVENLABS_SPEED_MIN = 0.7;
 export const ELEVENLABS_SPEED_MAX = 1.2;
 
@@ -137,6 +140,12 @@ export function dialogueCacheKey(
 
 type CloudVoice = { model: string; voice: string; instructions: string; speed?: number; pitch?: number };
 
+export type ElevenLabsDelivery = {
+  settings?: { stability: number; style: number; speed: number };
+  previousText?: string;
+  nextText?: string;
+};
+
 // ElevenLabs primary synthesis. Never applies asetrate/atempo pitch shifting so voices stay natural.
 async function synthesizeElevenLabsRaw(
   text: string,
@@ -144,6 +153,7 @@ async function synthesizeElevenLabsRaw(
   voiceId: string,
   model: string,
   config: AppConfig,
+  delivery: ElevenLabsDelivery = {},
 ) {
   const url = `${config.elevenLabsBaseUrl}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
   const response = await fetch(url, {
@@ -156,7 +166,10 @@ async function synthesizeElevenLabsRaw(
     body: JSON.stringify({
       text,
       model_id: model,
-      voice_settings: { ...ELEVENLABS_VOICE_SETTINGS, speed: elevenLabsSpeed() },
+      voice_settings: { ...ELEVENLABS_VOICE_SETTINGS, ...(delivery.settings ?? elevenLabsLineVariation(elevenLabsSpeed(), text)) },
+      // Dialogue continuity: neighbouring turns shape the intonation so lines flow like a conversation.
+      ...(delivery.previousText ? { previous_text: delivery.previousText } : {}),
+      ...(delivery.nextText ? { next_text: delivery.nextText } : {}),
     }),
     signal: AbortSignal.timeout(25_000),
   });
@@ -378,7 +391,7 @@ export async function synthesize(
   if (config.elevenLabsApiKey) {
     const model = config.elevenLabsModel;
     const voiceId = elevenLabsVoiceId(role, config);
-    const hash = clipCacheKey("elevenlabs", model, voiceId, clean, elevenLabsSpeed());
+    const hash = clipCacheKey("elevenlabs", model, voiceId, clean + EL_DELIVERY_TAG, elevenLabsSpeed());
     const hit = await cached(hash, "cloud").catch(() => null);
     if (hit) return hit;
     if (!canGenerate) return null;
@@ -469,17 +482,17 @@ const TAIL_KEEP_S = 0.06;
 
 export type DialogueTurn = { role: VoiceRole; text: string };
 
-async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConfig): Promise<string | null> {
+async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConfig, delivery: ElevenLabsDelivery = {}) {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
   if (!clean) return null;
   const model = config.elevenLabsModel;
   const voiceId = elevenLabsVoiceId(role, config);
-  const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean, elevenLabsSpeed());
+  const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean + EL_DELIVERY_TAG + "\u0001" + (delivery.previousText ?? "") + "\u0001" + (delivery.nextText ?? ""), elevenLabsSpeed());
   const file = path.join(audioDir(), `turn-${hash}.mp3`);
   if (await exists(file)) return file;
   await mkdir(audioDir(), { recursive: true });
   try {
-    await synthesizeElevenLabsRaw(clean, file, voiceId, model, config);
+    await synthesizeElevenLabsRaw(clean, file, voiceId, model, config, delivery);
     return file;
   } catch (error) {
     await unlinkQuiet(file);
@@ -647,7 +660,7 @@ export async function synthesizeDialogue(
   // 1. ElevenLabs primary two-voice synthesis.
   if (config.elevenLabsApiKey) {
     const elHash = dialogueCacheKey(
-      "elevenlabs",
+      "elevenlabs" + EL_DELIVERY_TAG,
       turns.map((t) => ({
         model: config.elevenLabsModel,
         voiceId: elevenLabsVoiceId(t.role, config),
@@ -660,8 +673,11 @@ export async function synthesizeDialogue(
     if (!canGenerate) return null;
     const files: string[] = [];
     try {
-      for (const t of turns) {
-        const file = await elevenLabsTurnClip(t.text, t.role, config);
+      for (const [n, t] of turns.entries()) {
+        const file = await elevenLabsTurnClip(t.text, t.role, config, {
+          previousText: n > 0 ? turns[n - 1]!.text : undefined,
+          nextText: n < turns.length - 1 ? turns[n + 1]!.text : undefined,
+        });
         if (!file) throw new Error("empty dialogue turn");
         files.push(file);
       }
