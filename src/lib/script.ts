@@ -92,28 +92,28 @@ export function stationOpen(ctx: HostCredit) {
 
 export function namedSongIntro(hostName: string, title: string, phraseIndex = 0) {
   const phrases = [
-    `${hostName} here on ${ON_AIR_NAME}. ${title}.`,
-    `This is ${hostName}. Here's ${title}.`,
-    `${hostName}, ${ON_AIR_NAME}. Next up, ${title}.`,
-    `${hostName} on ${ON_AIR_NAME}. This one's ${title}.`,
-    `Hey, it's ${hostName}. Here comes ${title}.`,
-    `${hostName} here. Keep it rolling with ${title}.`,
+    `${hostName} here on ${ON_AIR_NAME}! Crank it up for ${title}!`,
+    `This is ${hostName}... and here's ${title}!`,
+    `${hostName}, ${ON_AIR_NAME}. Next up, ${title}... turn it up!`,
+    `${hostName} on ${ON_AIR_NAME}. This one's ${title}!`,
+    `Hey, it's ${hostName}! Here comes ${title}!`,
+    `${hostName} here. Keep it rolling with ${title}!`,
   ];
   return phrases[phraseIndex % phrases.length]!;
 }
 
-// Short, plain song intros. The song description is never read on air.
+// Short song intros with a bit of radio pizzazz (Jeff, Dec 18 2026). The song description is never read on air.
 export function plainSongIntro(title: string, phraseIndex = 0) {
   const phrases = [
-    `${title}.`,
-    `Here's ${title}.`,
-    `Next up, ${title}.`,
-    `This one's ${title}.`,
-    `${ON_AIR_NAME}. ${title}.`,
-    `${title}, on ${ON_AIR_NAME}.`,
-    `Here comes ${title}.`,
-    `Keep it rolling with ${title}.`,
-    `Good one coming up. ${title}.`,
+    `${title}!`,
+    `Here's ${title}... turn it up!`,
+    `Next up, ${title}!`,
+    `This one's ${title}!`,
+    `${ON_AIR_NAME}. ${title}!`,
+    `${title}, on ${ON_AIR_NAME}!`,
+    `Here it comes... ${title}!`,
+    `Keep it rolling with ${title}!`,
+    `Good one coming up... ${title}!`,
   ];
   return phrases[phraseIndex % phrases.length]!;
 }
@@ -286,17 +286,17 @@ export function writeIdScript(ctx: ScriptContext) {
   const index = ctx.hostPhraseIndex ?? 0;
   if (ctx.mentionHost) {
     const named = [
-      `${ctx.hostName} here on ${ON_AIR_NAME}. ${time} in ${ctx.city}.`,
-      `${time} in ${ctx.city}. This is ${ctx.hostName} on ${ON_AIR_NAME}.`,
-      `${ON_AIR_NAME}. ${ctx.hostName} with you, ${time.replace(/^It's/, "it's")} in ${ctx.city}.`,
+      `${ctx.hostName} here on ${ON_AIR_NAME}! ${time} in ${ctx.city}.`,
+      `${time} in ${ctx.city}. This is ${ctx.hostName} on ${ON_AIR_NAME}!`,
+      `${ON_AIR_NAME}! ${ctx.hostName} with you, ${time.replace(/^It's/, "it's")} in ${ctx.city}.`,
     ];
     return named[index % named.length]!;
   }
   const plain = [
-    `${ON_AIR_NAME}. ${time} in ${ctx.city}.`,
-    `${time} in ${ctx.city}. ${ON_AIR_NAME}.`,
+    `${ON_AIR_NAME}! ${time} in ${ctx.city}.`,
+    `${time} in ${ctx.city}... ${ON_AIR_NAME}!`,
     `${stationLockIn()} ${time} in ${ctx.city}.`,
-    `This is ${ON_AIR_NAME}, Kelowna.`,
+    `This is ${ON_AIR_NAME}, Kelowna!`,
   ];
   return plain[index % plain.length]!;
 }

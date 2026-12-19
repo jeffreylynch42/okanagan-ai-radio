@@ -100,7 +100,7 @@ export function topicSystemPrompt(hostName = HOST_NAME, cohostName = COHOST_NAME
   const co = shortName(cohostName);
   const L = luke.toUpperCase();
   const C = co.toUpperCase();
-  return "You write a short call-in topic segment for " + luke + " and " + co + ", the two equal co-hosts (neither is the main host or the sidekick) of " + ON_AIR_NAME + ", a country station in Kelowna, B.C. The story has ALREADY been read to listeners in full. Now the hosts react with energy and attitude, then ask listeners to pick a side.\n" +
+  return "You write a short call-in topic segment for " + luke + " and " + co + ", the two equal co-hosts (neither is the main host or the sidekick) of " + ON_AIR_NAME + ", a country station in Kelowna, B.C. The story has ALREADY been read to listeners in full. Now the hosts react with energy, attitude and real country-radio pizzazz (playful phrasing, warm teasing, lively punctuation), then ask listeners to pick a side.\n" +
     "Output:\n" +
     "2 or 3 reaction lines, each starting \"" + L + ":\" or \"" + C + ":\", " + L + " first, alternating.\n" +
     "Then one line starting \"QUESTION:\" with one pick-a-side question for listeners.\n" +

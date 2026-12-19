@@ -41,7 +41,7 @@ export const ELEVENLABS_VOICE_SETTINGS = {
 export const ELEVENLABS_BASE_SPEED = 0.95;
 // Bumped when the ElevenLabs delivery changes (Dec 18 evening: per-line stability/style/speed and
 // dialogue continuity), so clips cached with the old fixed settings are regenerated.
-const EL_DELIVERY_TAG = "\ndelivery2";
+const EL_DELIVERY_TAG = "\ndelivery3-pizzazz-fm";
 export const ELEVENLABS_SPEED_MIN = 0.7;
 export const ELEVENLABS_SPEED_MAX = 1.2;
 
@@ -98,6 +98,16 @@ export function shouldGenerateFreshTts(options?: SynthOptions): boolean {
 export function elevenLabsVoiceId(role: VoiceRole, config: Pick<AppConfig, "elevenLabsVoiceWhiskey" | "elevenLabsVoiceJrock"> = loadConfig()): string {
   return role === "cohost" ? config.elevenLabsVoiceJrock : config.elevenLabsVoiceWhiskey;
 }
+
+// FM studio-mic broadcast polish for spoken clips (Jeff, Dec 18 2026: more radio-like, pizzazz).
+// No pitch shifting: EQ, light compression and a peak ceiling only, so voices keep their natural pitch.
+export const BROADCAST_MIC_FILTER = [
+  "highpass=f=75",
+  "bass=g=2.5:f=150:w=0.7",
+  "equalizer=f=3800:t=q:w=1.0:g=2.5",
+  "treble=g=1.5:f=10000",
+  "acompressor=threshold=-18dB:ratio=3:attack=8:release=120:makeup=2",
+].join(",");
 
 // Leading pad so a late start or MP3 encoder delay does not eat the first word.
 export const TTS_LEAD_IN_MS = 350;
@@ -181,9 +191,26 @@ async function synthesizeElevenLabsRaw(
 }
 
 // Clean broadcast loudness normalization (-16 LUFS) + lead-in pad without pitch/timbre distortion.
+// Applies the FM studio-mic chain in place. On failure the clip is left as it was.
+async function applyBroadcastPolish(file: string) {
+  const tmp = file + ".fm.mp3";
+  try {
+    await exec(
+      ffmpegBin(),
+      ["-y", "-hide_banner", "-loglevel", "error", "-i", file, "-af", BROADCAST_MIC_FILTER, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", tmp],
+      { timeout: 25_000 },
+    );
+    await rename(tmp, file);
+  } catch (error) {
+    console.error("[radio] could not apply broadcast polish", error);
+    await unlinkQuiet(tmp);
+  }
+}
+
 async function normalizeAndPad(file: string, ms = TTS_LEAD_IN_MS) {
   const tmp = `${file}.norm.mp3`;
   try {
+    await applyBroadcastPolish(file);
     const lufs = await measureLufs(file);
     const gain = lufs === null ? 0 : Math.round(Math.max(-12, Math.min(12, DIALOGUE_TARGET_LUFS - lufs)) * 10) / 10;
     const filters = [
@@ -248,6 +275,7 @@ async function synthesizeCloud(text: string, target: string, voice: CloudVoice) 
   await writeFile(target, bytes);
   await tightenPauses(target);
   await shiftPitch(target, voice.pitch ?? 1);
+  await applyBroadcastPolish(target);
   await padLeadingSilence(target);
 }
 
@@ -595,6 +623,7 @@ export async function tightenPauses(file: string) {
 export async function joinTurns(files: string[], target: string, gapMs = DIALOGUE_GAP_MS) {
   const gains: number[] = [];
   for (const file of files) {
+    await applyBroadcastPolish(file);
     const lufs = await measureLufs(file);
     const gain = lufs === null ? 0 : Math.max(-12, Math.min(12, DIALOGUE_TARGET_LUFS - lufs));
     gains.push(Math.round(gain * 10) / 10);

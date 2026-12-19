@@ -80,7 +80,7 @@ describe("new J Rock voice and per-line delivery", () => {
         assert.ok(v.speed >= EL_SPEED_MIN && v.speed <= EL_SPEED_MAX, "speed " + v.speed);
       }
     }
-    assert.deepEqual([EL_STABILITY_MIN, EL_STABILITY_MAX, EL_STYLE_MIN, EL_STYLE_MAX, EL_SPEED_MIN, EL_SPEED_MAX], [0.28, 0.44, 0.25, 0.55, 0.89, 1.02]);
+    assert.deepEqual([EL_STABILITY_MIN, EL_STABILITY_MAX, EL_STYLE_MIN, EL_STYLE_MAX, EL_SPEED_MIN, EL_SPEED_MAX], [0.24, 0.38, 0.3, 0.72, 0.89, 1.03]);
   });
 
   it("is deterministic for the same line and varies between different lines", () => {

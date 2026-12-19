@@ -58,13 +58,20 @@ export function pitchFilter(factor: number, sampleRate: number) {
 // so pitch and tone move from line to line instead of one fixed, flat setting. Lower stability gives
 // more natural pitch swings; higher style adds expressiveness.
 
-export const EL_STABILITY_MIN = 0.28;
-export const EL_STABILITY_MAX = 0.44;
-export const EL_STYLE_MIN = 0.25;
-export const EL_STYLE_MAX = 0.55;
+export const EL_STABILITY_MIN = 0.24;
+export const EL_STABILITY_MAX = 0.38;
+// Fun lines (intros, banter, exclamations, questions) get the big style range; straight factual
+// lines (news, roads, weather, numbers) stay moderate.
+export const EL_STYLE_FUN_MIN = 0.42;
+export const EL_STYLE_FUN_MAX = 0.72;
+export const EL_STYLE_FACT_MIN = 0.3;
+export const EL_STYLE_FACT_MAX = 0.45;
+// Kept for callers that read the overall style bounds.
+export const EL_STYLE_MIN = EL_STYLE_FACT_MIN;
+export const EL_STYLE_MAX = EL_STYLE_FUN_MAX;
 // Speed moves around the gentle ElevenLabs base (0.95), inside this band.
 export const EL_SPEED_MIN = 0.89;
-export const EL_SPEED_MAX = 1.02;
+export const EL_SPEED_MAX = 1.03;
 
 export type ElevenLabsLineSettings = { stability: number; style: number; speed: number };
 
@@ -114,11 +121,16 @@ export function elevenLabsLineVariation(baseSpeed: number, text: string, random?
   if (long) stability += 0.03;
   stability = clampTo(stability, EL_STABILITY_MIN, EL_STABILITY_MAX);
 
-  let style = EL_STYLE_MIN + rnd() * (EL_STYLE_MAX - EL_STYLE_MIN);
-  if (excited) style += 0.06;
-  if (question) style += 0.03;
-  if (long) style -= 0.04;
-  style = clampTo(style, EL_STYLE_MIN, EL_STYLE_MAX);
+  // Straight factual reads: news/road/weather lines with figures, times or source credits.
+  const factual = !excited && !question && (/\d/.test(clean) || /\b(according to|degrees|per cent|percent|highway|advisory|Environment Canada|RCMP)\b/i.test(clean));
+  let style: number;
+  if (factual) {
+    style = EL_STYLE_FACT_MIN + rnd() * (EL_STYLE_FACT_MAX - EL_STYLE_FACT_MIN);
+  } else {
+    style = EL_STYLE_FUN_MIN + rnd() * (EL_STYLE_FUN_MAX - EL_STYLE_FUN_MIN);
+    if (long) style -= 0.06;
+    style = clampTo(style, EL_STYLE_FUN_MIN, EL_STYLE_FUN_MAX);
+  }
 
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   return { stability: r3(stability), style: r3(style), speed: r3(speed) };
