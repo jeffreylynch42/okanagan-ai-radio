@@ -2,9 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Okanagan AI Radio",
+    name: "Okanagan Radio",
     short_name: "Okanagan Radio",
-    description: "Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.",
+    description:
+      "Smooth, easy modern country radio from Kelowna, BC. Live 24/7 across the Okanagan Valley.",
     start_url: "/",
     display: "standalone",
     background_color: "#07141c",

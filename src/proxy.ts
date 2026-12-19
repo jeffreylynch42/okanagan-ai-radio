@@ -1,7 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_COOKIE, SESSION_COOKIE, adminAllowed, listenerAllowed } from "@/lib/auth";
 
+/** Hosts that serve a duplicate copy of the site (Render's own URL). Pages there get noindex. */
+function isMirrorHost(request: NextRequest) {
+  const hosts = [request.headers.get("x-forwarded-host"), request.headers.get("host"), request.nextUrl.host];
+  return hosts.some((h) => (h ?? "").split(",")[0].trim().toLowerCase().split(":")[0].endsWith(".onrender.com"));
+}
+
 export async function proxy(request: NextRequest) {
+  const response = await route(request);
+  // Header only: never redirects, so /stream, /api/*, Cast and the app keep working on any host.
+  if (isMirrorHost(request)) response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  else if (request.nextUrl.pathname.startsWith("/admin")) response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
+}
+
+async function route(request: NextRequest) {
   const path = request.nextUrl.pathname;
   if (
     path.startsWith("/_next") ||

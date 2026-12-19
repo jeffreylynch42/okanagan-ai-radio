@@ -4,7 +4,16 @@ import { SUPPORT_EMAIL } from "@/lib/app-links";
 import { CALLIN_KEEP_DAYS } from "@/lib/callin-model";
 
 export const metadata: Metadata = {
-  title: "Privacy policy · Okanagan Radio",
+  title: "Privacy policy",
+  alternates: { canonical: "/privacy" },
+  openGraph: {
+    type: "website",
+    url: "/privacy",
+    siteName: "Okanagan Radio",
+    title: "Privacy policy · Okanagan Radio",
+    description: "What Okanagan Radio collects through the website and the app, and what it doesn't.",
+    images: ["/og-image.png"],
+  },
   description: "What Okanagan Radio collects through the website and the app, and what it doesn't.",
 };
 

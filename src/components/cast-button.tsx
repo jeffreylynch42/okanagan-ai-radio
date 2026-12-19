@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 const CAST_SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
 const DEFAULT_RECEIVER_ID = "CC1AD845";
-const STATION_TITLE = "Okanagan AI Radio";
+const STATION_TITLE = "Okanagan Radio";
 
 export function endCastSession() {
   const session = window.cast?.framework?.CastContext.getInstance().getCurrentSession();

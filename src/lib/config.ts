@@ -58,6 +58,13 @@ export function loadConfig(): AppConfig {
 }
 
 /** Environment and built-in defaults only, before any Host & Station Settings saved in /admin. */
+/** The station is branded "Okanagan Radio"; the older "Okanagan AI Radio" name is mapped to it. */
+function publicStationName(value: string | undefined) {
+  const name = value?.trim();
+  if (!name || /^okanagan ai radio$/i.test(name)) return "Okanagan Radio";
+  return name;
+}
+
 export function loadEnvConfig(): AppConfig {
   const hostName = process.env.HOST_NAME?.trim() || HOST_NAME;
   const llmKey = process.env.LLM_API_KEY?.trim() ?? "";
@@ -73,7 +80,7 @@ export function loadEnvConfig(): AppConfig {
   const elevenLabsBase = (process.env.ELEVENLABS_BASE_URL || "https://api.elevenlabs.io/v1").replace(/\/$/, "");
 
   return {
-    stationName: process.env.STATION_NAME?.trim() || "Okanagan AI Radio",
+    stationName: publicStationName(process.env.STATION_NAME),
     hostName,
     city: process.env.STATION_CITY?.trim() || "Kelowna",
     region: process.env.STATION_REGION?.trim() || "the Okanagan",

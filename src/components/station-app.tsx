@@ -1,7 +1,6 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { HOST_NAME } from "@/lib/config";
 import type { PublicSegment, PublicState } from "@/lib/types";
@@ -742,10 +741,10 @@ export function StationApp() {
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium uppercase tracking-[0.22em] text-primary">Kelowna · Okanagan</p>
             <h1 className="font-display text-4xl leading-none text-foreground sm:text-5xl">
-              {state?.stationName ?? "Okanagan AI Radio"}
+              Okanagan Radio
             </h1>
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              Internet radio from the Okanagan. Always on the air, and everyone hears the same thing at the same time.
+              Smooth, easy modern country from Kelowna. Live 24/7, and everyone hears the same thing at the same time.
             </p>
             <DownloadApp />
           </div>
@@ -757,7 +756,6 @@ export function StationApp() {
         {gate === "locked" ? (
           <form onSubmit={onUnlock} className="station-card space-y-4 p-5">
             <h2 className="font-display text-2xl">The door has a passcode</h2>
-            <p className="text-sm text-muted-foreground">Jeff can share it with friends. The link stays unlisted.</p>
             <Input
               type="password"
               autoComplete="current-password"
@@ -798,13 +796,7 @@ export function StationApp() {
         <details className="station-card p-4 text-sm text-muted-foreground">
           <summary className="cursor-pointer text-foreground">Music credits</summary>
           <div className="mt-3 space-y-3">
-            <p>
-              Songs Jeff uploads in the{" "}
-              <Link className="text-primary underline" href="/admin">
-                song library
-              </Link>{" "}
-              play first.
-            </p>
+            <p>Songs from the station library play first.</p>
             <p>
               When the library is empty, these royalty-free excerpts play instead. They are by Kevin MacLeod
               (incompetech.com), licensed CC BY 4.0, and trimmed for a short bed.
@@ -965,7 +957,7 @@ function PlayerCard({
         </Button>
         <div className="min-w-0">
           <p className="text-xs uppercase tracking-[0.16em] text-primary">
-            {segment ? topicLabel(segment.topic) : "Okanagan AI Radio"}
+            {segment ? topicLabel(segment.topic) : "Okanagan Radio"}
           </p>
           <h2 className="font-display text-3xl leading-tight" aria-live="polite">
             {segment?.title ?? (gate === "checking" ? "Tuning in from Kelowna…" : "Tune in")}
