@@ -32,8 +32,8 @@ import {
 import { loadAired, markAired, saveAired, type AiredLog } from "@/lib/aired";
 import { pickUpdate } from "@/lib/updates";
 import { availableVoice, estimateSpeechMs, mediaPath, synthesize, synthesizeDialogue, type VoiceRole } from "@/lib/tts";
-import { breakProblems, composeStoryText } from "@/lib/desk";
-import { longerNewsSource, storyDetailSentences } from "@/lib/news-detail";
+import { composeStoryText } from "@/lib/desk";
+import { storyDetailSentences } from "@/lib/news-detail";
 import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagline";
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
 import { banterMentionsHost, cohostOpener, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
@@ -61,8 +61,14 @@ import {
   type SponsorState,
 } from "@/lib/sponsors";
 
-const ROTATION = ["update", "song", "update", "song", "update", "song", "id", "song"] as const;
-const VERSION = 7;
+// Music first (Jeff, Dec 18 2026: "don't have them talk that much"): 3 or 4 songs play straight,
+// then one short host break. Songs no longer get a spoken intro, so each run is uninterrupted.
+export const ROTATION = ["song", "song", "song", "update", "song", "song", "song", "song", "update"] as const;
+const VERSION = 8;
+// Jeff, Dec 18 2026: "Their banter is bad, so only do banter when people call in or there's
+// something very minor to do some banter about." Ordinary breaks are solo; a short two-host
+// exchange is only for listener call-ins and listener requests.
+export const DUO_ON_ORDINARY_BREAKS = false;
 // Clip-mode players poll while audible. Stream listeners drop as soon as the socket closes.
 const LISTENER_TTL_MS = 60_000;
 // A host break that already went by unheard (after a restart) is not generated. This is the
@@ -76,8 +82,6 @@ const MAX_CATCHUP_STEPS = 8000;
 const BOOK_AHEAD_MS = 50_000;
 // Booked audio past the wall clock that lets the broadcast read on without waiting for a fill.
 const LIVE_COVER_MS = 25_000;
-// Of every three news/stats/roads/weather breaks, two are a two-host exchange and one is a solo line.
-const DUO_PATTERN = [true, false, true] as const;
 
 type TalkTopic = "id" | "weather" | "news" | "events" | "banter" | "request" | "update";
 
@@ -580,45 +584,15 @@ class Station {
       return;
     }
     if (slot.kind === "music") {
-      const song = Math.max(1000, slot.choice.durationMs);
       if (underrun) {
         this.segments.push(this.rememberSong(slot.choice, base));
         this.noteSongBooked();
         return;
       }
-      let script = this.composeIntroScript(slot.choice);
-      // Now and then the intro also asks listeners to vote on the song (thumbs up or down).
-      let voteReminderIndex: number | null = null;
-      if (
-        slot.choice.origin === "library" &&
-        stationSettingsModule().getStationSettings().voteRemindersEnabled &&
-        voteReminderDue(this.voteReminder.lastSaidAt, Math.max(base, now))
-      ) {
-        const line = pickVoteReminderLine(this.voteReminder.lastIndex);
-        script = (script + " " + line.text).trim();
-        voteReminderIndex = line.index;
-      }
-      const introMs = estimateSpeechMs(script);
-      const songStart = base + introMs;
-      if (songStart <= now) {
-        // The intro already went by unheard. The song may still be airing.
-        // Do not consume a host credit for a break nobody heard.
-        this.segments.push(this.skippedSegment("intro", `Introducing ${slot.choice.title}`, base, introMs));
-        this.segments.push(this.rememberSong(slot.choice, songStart));
-        this.noteSongBooked();
-        return;
-      }
-      const intro = await this.introSegment(slot.choice, Math.max(base, now), script);
-      if (voteReminderIndex !== null && intro.audioUrl) {
-        this.voteReminder = { lastSaidAt: intro.startTime, lastIndex: voteReminderIndex };
-        void saveVoteReminderState(this.voteReminder);
-        console.log("[radio] vote reminder in song intro");
-      }
-      this.noteHostScript(script);
-      this.segments.push(intro);
-      this.segments.push(this.rememberSong(slot.choice, intro.startTime + intro.durationMs));
+      // No spoken song intro (less talk, music first).
+      this.segments.push(this.rememberSong(slot.choice, Math.max(base, now)));
       this.noteSongBooked();
-      console.log(`[radio] intro+song "${slot.choice.title}" (${Math.round(song / 1000)}s)`);
+      console.log(`[radio] song "${slot.choice.title}" (${Math.round(slot.choice.durationMs / 1000)}s)`);
       return;
     }
     if (slot.kind === "callin") {
@@ -800,7 +774,8 @@ class Station {
     const { sponsor, read } = picked;
     let audioUrl: string | null = null;
     let durationMs = 0;
-    if (read.style === "duo" && read.turns.length > 1) {
+    // Sponsor reads are short solo reads now (no two-host banter on ordinary breaks).
+    if (DUO_ON_ORDINARY_BREAKS && read.style === "duo" && read.turns.length > 1) {
       const audio = await synthesizeDialogue(read.turns.map((t) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
       if (!audio) return null;
       audioUrl = audio.url;
@@ -808,7 +783,8 @@ class Station {
       this.lastEngine = audio.engine;
     } else {
       const text = read.turns.map((t) => t.text).join(" ");
-      const spoken = await this.speak(text, read.style === "cohost" ? "cohost" : "host");
+      const first = read.turns[0]?.speaker;
+      const spoken = await this.speak(text, read.style === "cohost" || (read.style === "duo" && first === "cohost") ? "cohost" : "host");
       if (!spoken.audioUrl) return null;
       audioUrl = spoken.audioUrl;
       durationMs = spoken.durationMs;
@@ -851,7 +827,7 @@ class Station {
   private async takeSlot(depth = 0, catching = false): Promise<
     { kind: "talk"; topic: TalkTopic } | { kind: "music" | "jingle"; choice: Choice } | { kind: "callin"; callin: CallinEntry }
   > {
-    const slot = ROTATION[this.rotationIndex % ROTATION.length]!;
+    const slot: string = ROTATION[this.rotationIndex % ROTATION.length]!;
     const queued = this.requests.some((item) => item.status === "queued");
     this.rotationIndex += 1;
     // An approved call-in takes the next host break, unless the break would air unheard.
@@ -1123,8 +1099,17 @@ class Station {
       title = titles[active];
     }
     let duo: { script: string; audioUrl: string | null; durationMs: number } | null = null;
+    // A listener sent a request or message: the two hosts react together, briefly (at most 2 lines).
+    if (active === "request" && request && config.banterEnabled) {
+      const made = await this.requestDuo(request, draft).catch((error: unknown) => {
+        console.error("[radio] request duo failed", error);
+        return null;
+      });
+      if (made) duo = made;
+    }
     if (active === "update" && updateCategory && updateCategory !== "backsell" && config.banterEnabled) {
-      const wantDuo = DUO_PATTERN[this.updateCount % DUO_PATTERN.length];
+      // Ordinary breaks stay solo: no forced two-host news banter.
+      const wantDuo = DUO_ON_ORDINARY_BREAKS;
       this.updateCount += 1;
       if (wantDuo) {
         const parts = newsBreakParts(draft, updateStories);
@@ -1154,16 +1139,28 @@ class Station {
         request,
       };
     }
-    // Solo news breaks get the same extra source detail as the two-host ones.
-    if (active === "update" && updateCategory && updateCategory !== "backsell") {
-      const longer = longerNewsSource(draft, updateStories);
-      if (longer !== draft && breakProblems(longer).length === 0) draft = longer;
-    }
+    // Solo news breaks stay short (Jeff, Dec 18 2026: way less talking): no extra source detail added.
     // Listener messages are spoken as drafted, so the rewrite never drops what the listener wrote.
     const rewritten =
       active === "id" || active === "update" || active === "request" ? { text: draft } : await maybeRewrite(draft, this.soloSpeakerName());
     this.lastHostMentioned = mentionsHost(rewritten.text, this.soloSpeakerName()) || mentionsHost(rewritten.text, config.hostName);
+    // Vote reminders used to ride on song intros; with no song intros they ride on a solo host break.
+    let voteReminderIndex: number | null = null;
+    if (
+      active !== "request" &&
+      stationSettingsModule().getStationSettings().voteRemindersEnabled &&
+      voteReminderDue(this.voteReminder.lastSaidAt, startTime)
+    ) {
+      const line = pickVoteReminderLine(this.voteReminder.lastIndex);
+      rewritten.text = (rewritten.text + " " + line.text).trim();
+      voteReminderIndex = line.index;
+    }
     const spoken = await this.speakSolo(rewritten.text, startTime);
+    if (voteReminderIndex !== null && spoken.audioUrl) {
+      this.voteReminder = { lastSaidAt: startTime, lastIndex: voteReminderIndex };
+      void saveVoteReminderState(this.voteReminder);
+      console.log("[radio] vote reminder in host break");
+    }
     rewritten.text = spoken.script;
     if (request) {
       const queued = this.requests.find((item) => item.id === request.id);
@@ -1275,6 +1272,37 @@ class Station {
       return { ok: false as const, reason: `clean read: ${duo.reason}`, source: deskLine, read: parts.read, extra: parts.extra, trace };
     }
     return { ok: true as const, category, source: deskLine, read: parts.read, extra: parts.extra, trace, script: duo.script, turns: duo.turns, via: duo.via, audioUrl: duo.audioUrl, durationMs: duo.durationMs };
+  }
+
+  // A listener request or message, answered by both hosts in at most two short lines: one host
+  // reads the message (or the short answer), the other adds one quick, friendly reaction.
+  private async requestDuo(request: NonNullable<Segment["request"]>, draft: string) {
+    const config = loadConfig();
+    const who = request.name && request.name !== "A listener" ? request.name : "";
+    if (!request.text.trim()) return null;
+    const lead = duoLeadForTurn(this.duoLeadTurn);
+    const other: VoiceRole = lead === "host" ? "cohost" : "host";
+    const first = draft.replace(/\s+/g, " ").trim();
+    const reactions = [
+      who ? `Love that, ${who}! Thanks for sending it in.` : "Love that! Thanks for sending it in.",
+      who ? `Ha, good one, ${who}. Thanks for thinking of us!` : "Ha, good one. Thanks for thinking of us!",
+      who ? `Appreciate you, ${who}! Keep 'em coming.` : "Appreciate you! Keep 'em coming.",
+    ];
+    const turns: Turn[] = [
+      { speaker: lead, text: first },
+      { speaker: other, text: reactions[this.duoCount % reactions.length]! },
+    ];
+    const led = this.leadDuo(turns);
+    const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
+    if (!audio) return null;
+    this.duoCount += 1;
+    this.lastEngine = audio.engine;
+    console.log("[radio] listener request answered by both hosts");
+    return {
+      script: banterScript(led, config.hostName, config.cohostName),
+      audioUrl: audio.url as string | null,
+      durationMs: audio.durationMs,
+    };
   }
 
   private topicSegmentDue(at: number) {

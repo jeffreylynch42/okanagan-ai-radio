@@ -43,14 +43,15 @@ function num(value: string | undefined, fallback: number) {
 // On-air DJ name. Override with the HOST_NAME env var.
 export const HOST_NAME = "Lakeshore Luke";
 
-// ElevenLabs Starter defaults (0.5 credits/char on eleven_turbo_v2_5).
+// ElevenLabs defaults. Dec 18 2026 evening: Jeff picked the eleven_v3 audition voices, so the
+// default model is eleven_v3 (most expressive), with eleven_turbo_v2_5 and then OpenAI as fallbacks.
 // Whiskey Neeks (host): Jessica — playful, bright, warm conversational North American female.
-// J Rock (cohost): Roger, laid-back, casual American conversational male (was Chris).
-export const DEFAULT_ELEVENLABS_MODEL = "eleven_turbo_v2_5";
+export const DEFAULT_ELEVENLABS_MODEL = "eleven_v3";
+export const ELEVENLABS_FALLBACK_MODEL = "eleven_turbo_v2_5";
 export const DEFAULT_ELEVENLABS_VOICE_WHISKEY = "cgSgspJ2msm6clMCkdW9";
-// J Rock (cohost): Roger, laid-back, casual and resonant American conversational male. Replaced Chris
-// (iP95p4xoKVk53GoZ742B) on Dec 18 2026 after Jeff said J Rock sounded "way too robotic".
-export const DEFAULT_ELEVENLABS_VOICE_JROCK = "CwhRBWXzGAHq8TQ4Fs17";
+// J Rock (cohost): Liam, friendly conversational American male. Jeff picked Liam from the Dec 18 2026
+// audition clips (Jessica from Pair A + Liam from Pair B). Before that: Roger, and earlier Chris.
+export const DEFAULT_ELEVENLABS_VOICE_JROCK = "TX3LPaxmHKxFdv7VOQHJ";
 
 export function loadConfig(): AppConfig {
   return applyStationSettings(loadEnvConfig());

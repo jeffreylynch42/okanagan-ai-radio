@@ -6,7 +6,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
 import { parseFile } from "music-metadata";
-import { loadConfig, type AppConfig } from "@/lib/config";
+import { ELEVENLABS_FALLBACK_MODEL, loadConfig, type AppConfig } from "@/lib/config";
 import { ffmpegBin } from "@/lib/ffmpeg";
 import { libraryRoot } from "@/lib/library";
 import { DEFAULT_HOST_SPEED } from "@/lib/tts-speed";
@@ -41,7 +41,7 @@ export const ELEVENLABS_VOICE_SETTINGS = {
 export const ELEVENLABS_BASE_SPEED = 0.95;
 // Bumped when the ElevenLabs delivery changes (Dec 18 evening: per-line stability/style/speed and
 // dialogue continuity), so clips cached with the old fixed settings are regenerated.
-const EL_DELIVERY_TAG = "\ndelivery3-pizzazz-fm";
+const EL_DELIVERY_TAG = "\ndelivery4-v3-bed";
 export const ELEVENLABS_SPEED_MIN = 0.7;
 export const ELEVENLABS_SPEED_MAX = 1.2;
 
@@ -109,6 +109,83 @@ export const BROADCAST_MIC_FILTER = [
   "acompressor=threshold=-18dB:ratio=3:attack=8:release=120:makeup=2",
 ].join(",");
 
+// ---------- soft music bed under host breaks ----------
+// Jeff picked the audition mix (Dec 18 2026): the station's own instrumental "Clear Air" laid
+// softly under the hosts, about 22 LU below the voices, with a smooth fade-in and fade-out and
+// light ducking while they talk. MUSIC_BED_DISABLE=1 turns it off.
+export const MUSIC_BED_FILE = "clear-air.mp3";
+export const MUSIC_BED_UNDER_LU = 22;
+export const MUSIC_BED_START_S = 20;
+export const MUSIC_BED_FADE_IN_S = 0.8;
+export const MUSIC_BED_FADE_OUT_S = 1.6;
+export const MUSIC_BED_TAIL_S = 0.6;
+
+export function musicBedPath() {
+  const custom = process.env.MUSIC_BED_PATH?.trim();
+  return custom || path.join(process.cwd(), "public", "music", MUSIC_BED_FILE);
+}
+
+export function musicBedEnabled() {
+  return process.env.MUSIC_BED_DISABLE !== "1";
+}
+
+/**
+ * Mix the soft bed under a finished host clip, in place. The clip gets a short musical tail so the
+ * bed fades out after the last word. If anything fails the dry clip is kept.
+ */
+export async function mixMusicBed(file: string) {
+  if (!musicBedEnabled()) return false;
+  const bed = musicBedPath();
+  if (!(await exists(bed))) return false;
+  const tmp = file + ".bed.mp3";
+  const bedTmp = file + ".bedonly.wav";
+  try {
+    const voiceLufs = (await measureLufs(file)) ?? DIALOGUE_TARGET_LUFS;
+    const voiceS = (await durationMs(file)) / 1000;
+    const totalS = voiceS + MUSIC_BED_TAIL_S;
+    const bedLufs = await measureLufs(bed);
+    const bedGain = bedLufs === null ? -22 : Math.round((voiceLufs - MUSIC_BED_UNDER_LU - bedLufs) * 10) / 10;
+    const fadeOutStart = Math.max(0, totalS - MUSIC_BED_FADE_OUT_S);
+    await exec(
+      ffmpegBin(),
+      [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-stream_loop", "-1", "-ss", String(MUSIC_BED_START_S), "-i", bed,
+        "-t", totalS.toFixed(3),
+        "-af",
+        `lowpass=f=7000,aresample=44100,aformat=channel_layouts=stereo,volume=${bedGain}dB,` +
+          `afade=t=in:st=0:d=${MUSIC_BED_FADE_IN_S},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${MUSIC_BED_FADE_OUT_S}`,
+        "-c:a", "pcm_s16le", bedTmp,
+      ],
+      { timeout: 30_000 },
+    );
+    await exec(
+      ffmpegBin(),
+      [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-i", file, "-i", bedTmp,
+        "-filter_complex",
+        `[0:a]aresample=44100,aformat=channel_layouts=stereo,apad=pad_dur=${MUSIC_BED_TAIL_S}[v];` +
+          "[v]asplit=2[vm][sc];" +
+          "[1:a][sc]sidechaincompress=threshold=0.03:ratio=3:attack=15:release=250[bd];" +
+          "[vm][bd]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89:level=disabled[out]",
+        "-map", "[out]",
+        "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+        tmp,
+      ],
+      { timeout: 60_000 },
+    );
+    await rename(tmp, file);
+    return true;
+  } catch (error) {
+    console.error("[radio] could not mix music bed", error);
+    await unlinkQuiet(tmp);
+    return false;
+  } finally {
+    await unlinkQuiet(bedTmp);
+  }
+}
+
 // Leading pad so a late start or MP3 encoder delay does not eat the first word.
 export const TTS_LEAD_IN_MS = 350;
 
@@ -156,6 +233,35 @@ export type ElevenLabsDelivery = {
   nextText?: string;
 };
 
+/**
+ * ElevenLabs models to try, in order: the configured model, then eleven_turbo_v2_5 when the
+ * configured model is eleven_v3. OpenAI follows after all of these.
+ */
+export function elevenLabsModelChain(model: string): string[] {
+  return model === "eleven_v3" ? [model, ELEVENLABS_FALLBACK_MODEL] : [model];
+}
+
+// eleven_v3 stability: Jeff's auditions used 0.5 (Natural). Lower is more expressive (Creative),
+// higher is steadier (Robust). Mapped from the per-line variation so lines still vary a little.
+export const V3_STABILITY_CREATIVE = 0.0;
+export const V3_STABILITY_NATURAL = 0.5;
+
+export function elevenLabsVoiceSettingsFor(model: string, settings: { stability: number; style: number; speed: number }) {
+  if (model !== "eleven_v3") return { ...ELEVENLABS_VOICE_SETTINGS, ...settings };
+  // eleven_v3 ignores speed; keep stability/similarity/style, drop speed.
+  return {
+    stability: settings.stability < 0.31 ? V3_STABILITY_CREATIVE : V3_STABILITY_NATURAL,
+    similarity_boost: ELEVENLABS_VOICE_SETTINGS.similarity_boost,
+    style: settings.style,
+    use_speaker_boost: ELEVENLABS_VOICE_SETTINGS.use_speaker_boost,
+  };
+}
+
+/** True when the model accepts previous_text/next_text (eleven_v3 rejects them with HTTP 400). */
+export function elevenLabsSupportsContext(model: string) {
+  return model !== "eleven_v3";
+}
+
 // ElevenLabs primary synthesis. Never applies asetrate/atempo pitch shifting so voices stay natural.
 async function synthesizeElevenLabsRaw(
   text: string,
@@ -176,10 +282,11 @@ async function synthesizeElevenLabsRaw(
     body: JSON.stringify({
       text,
       model_id: model,
-      voice_settings: { ...ELEVENLABS_VOICE_SETTINGS, ...(delivery.settings ?? elevenLabsLineVariation(elevenLabsSpeed(), text)) },
+      voice_settings: elevenLabsVoiceSettingsFor(model, delivery.settings ?? elevenLabsLineVariation(elevenLabsSpeed(), text)),
       // Dialogue continuity: neighbouring turns shape the intonation so lines flow like a conversation.
-      ...(delivery.previousText ? { previous_text: delivery.previousText } : {}),
-      ...(delivery.nextText ? { next_text: delivery.nextText } : {}),
+      // eleven_v3 does not support these and answers 400, so they are only sent to other models.
+      ...(elevenLabsSupportsContext(model) && delivery.previousText ? { previous_text: delivery.previousText } : {}),
+      ...(elevenLabsSupportsContext(model) && delivery.nextText ? { next_text: delivery.nextText } : {}),
     }),
     signal: AbortSignal.timeout(25_000),
   });
@@ -277,6 +384,7 @@ async function synthesizeCloud(text: string, target: string, voice: CloudVoice) 
   await shiftPitch(target, voice.pitch ?? 1);
   await applyBroadcastPolish(target);
   await padLeadingSilence(target);
+  await mixMusicBed(target);
 }
 
 async function padLeadingSilence(file: string, ms = TTS_LEAD_IN_MS) {
@@ -417,21 +525,23 @@ export async function synthesize(
 
   // 1. ElevenLabs primary TTS (natural voice, no pitch-shift filter, persistent clip cache).
   if (config.elevenLabsApiKey) {
-    const model = config.elevenLabsModel;
     const voiceId = elevenLabsVoiceId(role, config);
-    const hash = clipCacheKey("elevenlabs", model, voiceId, clean + EL_DELIVERY_TAG, elevenLabsSpeed());
-    const hit = await cached(hash, "cloud").catch(() => null);
-    if (hit) return hit;
-    if (!canGenerate) return null;
-    const mp3Path = path.join(audioDir(), `${hash}.mp3`);
-    try {
-      await mkdir(audioDir(), { recursive: true });
-      await synthesizeElevenLabsRaw(clean, mp3Path, voiceId, model, config);
-      await normalizeAndPad(mp3Path);
-      return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
-    } catch (error) {
-      await unlinkQuiet(mp3Path);
-      console.error("[radio] elevenlabs tts failed, falling back to openai", model, voiceId, error);
+    for (const model of elevenLabsModelChain(config.elevenLabsModel)) {
+      const hash = clipCacheKey("elevenlabs", model, voiceId, clean + EL_DELIVERY_TAG, elevenLabsSpeed());
+      const hit = await cached(hash, "cloud").catch(() => null);
+      if (hit) return hit;
+      if (!canGenerate) return null;
+      const mp3Path = path.join(audioDir(), `${hash}.mp3`);
+      try {
+        await mkdir(audioDir(), { recursive: true });
+        await synthesizeElevenLabsRaw(clean, mp3Path, voiceId, model, config);
+        await normalizeAndPad(mp3Path);
+        await mixMusicBed(mp3Path);
+        return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(mp3Path), engine: "cloud" };
+      } catch (error) {
+        await unlinkQuiet(mp3Path);
+        console.error("[radio] elevenlabs tts failed", model, voiceId, error);
+      }
     }
   }
 
@@ -504,16 +614,16 @@ export function mediaPath(name: string) {
 export const DIALOGUE_TARGET_LUFS = -16;
 // Silence between turns, on top of whatever natural lead the next clip has. Short, so it
 // plays like a quick reaction rather than two separate recordings.
-export const DIALOGUE_GAP_MS = 170;
+// Tight conversational pacing (Dec 18 2026 audition mix used 70 to 140 ms).
+export const DIALOGUE_GAP_MS = 120;
 // Trailing silence kept at the end of each turn before the gap.
 const TAIL_KEEP_S = 0.06;
 
 export type DialogueTurn = { role: VoiceRole; text: string };
 
-async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConfig, delivery: ElevenLabsDelivery = {}) {
+async function elevenLabsTurnClip(text: string, role: VoiceRole, config: AppConfig, delivery: ElevenLabsDelivery = {}, model = config.elevenLabsModel) {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 900);
   if (!clean) return null;
-  const model = config.elevenLabsModel;
   const voiceId = elevenLabsVoiceId(role, config);
   const hash = clipCacheKey("elevenlabs-turn", model, voiceId, clean + EL_DELIVERY_TAG + "\u0001" + (delivery.previousText ?? "") + "\u0001" + (delivery.nextText ?? ""), elevenLabsSpeed());
   const file = path.join(audioDir(), `turn-${hash}.mp3`);
@@ -688,35 +798,38 @@ export async function synthesizeDialogue(
 
   // 1. ElevenLabs primary two-voice synthesis.
   if (config.elevenLabsApiKey) {
-    const elHash = dialogueCacheKey(
-      "elevenlabs" + EL_DELIVERY_TAG,
-      turns.map((t) => ({
-        model: config.elevenLabsModel,
-        voiceId: elevenLabsVoiceId(t.role, config),
-        text: t.text,
-        speed: elevenLabsSpeed(),
-      })),
-    );
-    const hit = await cached(elHash, "cloud").catch(() => null);
-    if (hit) return hit;
-    if (!canGenerate) return null;
-    const files: string[] = [];
-    try {
-      for (const [n, t] of turns.entries()) {
-        const file = await elevenLabsTurnClip(t.text, t.role, config, {
-          previousText: n > 0 ? turns[n - 1]!.text : undefined,
-          nextText: n < turns.length - 1 ? turns[n + 1]!.text : undefined,
-        });
-        if (!file) throw new Error("empty dialogue turn");
-        files.push(file);
+    for (const model of elevenLabsModelChain(config.elevenLabsModel)) {
+      const elHash = dialogueCacheKey(
+        "elevenlabs" + EL_DELIVERY_TAG,
+        turns.map((t) => ({
+          model,
+          voiceId: elevenLabsVoiceId(t.role, config),
+          text: t.text,
+          speed: elevenLabsSpeed(),
+        })),
+      );
+      const hit = await cached(elHash, "cloud").catch(() => null);
+      if (hit) return hit;
+      if (!canGenerate) return null;
+      const files: string[] = [];
+      try {
+        for (const [n, t] of turns.entries()) {
+          const file = await elevenLabsTurnClip(t.text, t.role, config, {
+            previousText: n > 0 ? turns[n - 1]!.text : undefined,
+            nextText: n < turns.length - 1 ? turns[n + 1]!.text : undefined,
+          }, model);
+          if (!file) throw new Error("empty dialogue turn");
+          files.push(file);
+        }
+        const target = path.join(audioDir(), `${elHash}.mp3`);
+        await joinTurns(files, target);
+        for (const file of files) await unlinkQuiet(file);
+        await mixMusicBed(target);
+        return { url: `/api/media/${elHash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
+      } catch (error) {
+        for (const file of files) await unlinkQuiet(file);
+        console.error("[radio] elevenlabs dialogue tts failed", model, error);
       }
-      const target = path.join(audioDir(), `${elHash}.mp3`);
-      await joinTurns(files, target);
-      for (const file of files) await unlinkQuiet(file);
-      return { url: `/api/media/${elHash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
-    } catch (error) {
-      for (const file of files) await unlinkQuiet(file);
-      console.error("[radio] elevenlabs dialogue tts failed, falling back to openai", error);
     }
   }
 
@@ -735,6 +848,7 @@ export async function synthesizeDialogue(
     }
     const target = path.join(audioDir(), `${hash}.mp3`);
     await joinTurns(files, target);
+    await mixMusicBed(target);
     for (const file of files) await unlinkQuiet(file);
     return { url: `/api/media/${hash}.mp3`, durationMs: await durationMs(target), engine: "cloud" };
   } catch (error) {

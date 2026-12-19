@@ -60,8 +60,8 @@ function capture(): Call[] {
 }
 
 describe("new J Rock voice and per-line delivery", () => {
-  it("uses Roger for J Rock and keeps Jessica for Whiskey Neeks", () => {
-    assert.equal(DEFAULT_ELEVENLABS_VOICE_JROCK, "CwhRBWXzGAHq8TQ4Fs17");
+  it("uses Liam for J Rock and keeps Jessica for Whiskey Neeks", () => {
+    assert.equal(DEFAULT_ELEVENLABS_VOICE_JROCK, "TX3LPaxmHKxFdv7VOQHJ");
     assert.equal(DEFAULT_ELEVENLABS_VOICE_WHISKEY, "cgSgspJ2msm6clMCkdW9");
   });
 
@@ -100,19 +100,21 @@ describe("new J Rock voice and per-line delivery", () => {
     const first = await synthesize(line, "cohost", { activeListeners: 1 });
     assert.ok(first);
     assert.equal(calls.length, 1);
-    assert.ok(calls[0]!.url.includes("/text-to-speech/CwhRBWXzGAHq8TQ4Fs17"));
+    assert.ok(calls[0]!.url.includes("/text-to-speech/TX3LPaxmHKxFdv7VOQHJ"));
     const vs = calls[0]!.body.voice_settings;
     const want = elevenLabsLineVariation(0.95, line);
-    assert.equal(vs.stability, want.stability);
+    // Default model is eleven_v3: stability is Creative (0.0) or Natural (0.5), and speed is not sent.
+    assert.ok(vs.stability === 0 || vs.stability === 0.5, "v3 stability " + vs.stability);
     assert.equal(vs.style, want.style);
-    assert.equal(vs.speed, want.speed);
+    assert.equal(vs.speed, undefined);
+    assert.equal(calls[0]!.body.model_id, "eleven_v3");
     assert.equal(calls[0]!.body.previous_text, undefined);
     const again = await synthesize(line, "cohost", { activeListeners: 0 });
     assert.equal(again?.url, first.url);
     assert.equal(calls.length, 1);
   });
 
-  it("gives dialogue turns their neighbouring lines as previous_text and next_text", async () => {
+  it("does not send previous_text or next_text to eleven_v3, which rejects them", async () => {
     const calls = capture();
     const turns = [
       { role: "host" as const, text: "Whiskey Neeks here, and J Rock is with me." },
@@ -123,11 +125,11 @@ describe("new J Rock voice and per-line delivery", () => {
     assert.ok(out);
     assert.equal(calls.length, 3);
     assert.equal(calls[0]!.body.previous_text, undefined);
-    assert.equal(calls[0]!.body.next_text, turns[1].text);
-    assert.equal(calls[1]!.body.previous_text, turns[0].text);
-    assert.equal(calls[1]!.body.next_text, turns[2].text);
-    assert.ok(calls[1]!.url.includes("CwhRBWXzGAHq8TQ4Fs17"));
-    assert.equal(calls[2]!.body.previous_text, turns[1].text);
+    assert.equal(calls[0]!.body.next_text, undefined);
+    assert.equal(calls[1]!.body.previous_text, undefined);
+    assert.equal(calls[1]!.body.next_text, undefined);
+    assert.ok(calls[1]!.url.includes("TX3LPaxmHKxFdv7VOQHJ"));
+    assert.equal(calls[2]!.body.previous_text, undefined);
     assert.equal(calls[2]!.body.next_text, undefined);
     const cachedHit = await synthesizeDialogue(turns, { activeListeners: 0 });
     assert.equal(cachedHit?.url, out.url);

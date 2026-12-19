@@ -183,9 +183,11 @@ describe("ElevenLabs TTS, OpenAI fallback, clip caching, and zero-listener gatin
       const result = await synthesize(`Fallback test for status ${status}`, "cohost", { activeListeners: 1 });
       assert.ok(result, `expected fallback result for status ${status}`);
       assert.equal(result.engine, "cloud");
-      assert.equal(urls.length, 2);
+      // eleven_v3, then eleven_turbo_v2_5, then OpenAI.
+      assert.equal(urls.length, 3);
       assert.ok(urls[0]!.includes("api.elevenlabs.io"));
-      assert.ok(urls[1]!.includes("api.openai.com/v1/audio/speech"));
+      assert.ok(urls[1]!.includes("api.elevenlabs.io"));
+      assert.ok(urls[2]!.includes("api.openai.com/v1/audio/speech"));
     }
   });
 
