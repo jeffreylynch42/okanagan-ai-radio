@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, existsSync } from "fs";
 import { rename, writeFile } from "fs/promises";
 import path from "path";
+import { analyzeCallin } from "@/lib/callin-screen";
 import { callinFile, markCallinAired, nextApprovedCallin } from "@/lib/callin";
 import { callinIntro, callinThanks, type CallinEntry } from "@/lib/callin-model";
 import { loadConfig } from "@/lib/config";
@@ -36,7 +37,7 @@ import { composeStoryText } from "@/lib/desk";
 import { storyDetailSentences } from "@/lib/news-detail";
 import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagline";
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
-import { banterMentionsHost, cohostOpener, banterScript, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
+import { banterMentionsHost, cohostOpener, banterScript, fallbackCallinReaction, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import {
   loadVoteReminderState,
@@ -144,8 +145,9 @@ type ListenerRequest = {
   status: "queued" | "on-air" | "played";
 };
 
-// Longest the hosts get to write and record a reaction before the plain thank-you airs instead.
-const CALLIN_REACTION_BUDGET_MS = 16_000;
+// Longest the hosts get to write and record a call-in reaction before the written-in-code
+// two-host reaction (which names the caller and what they said) airs instead.
+const CALLIN_REACTION_BUDGET_MS = 24_000;
 
 class Station {
   private segments: Segment[] = [];
@@ -645,47 +647,82 @@ class Station {
     return (this.scheduledUntil() || now) + SKIPPED_TALK_MS > now;
   }
 
-  // The hosts' answer to what the caller said: two or three short lines in the two voices, written
-  // from the transcript by the banter writer and checked by the same guard. Null when there is no
-  // transcript, the writer or the voices fail, or it takes too long; the plain thank-you airs then.
-  async callinReaction(input: { transcript?: string; name: string }, options: { at?: number; commit?: boolean } = {}) {
-    const transcript = input.transcript?.trim();
-    if (!transcript) return null;
+  // The hosts' answer to what the caller said: 3 or 4 lines of two-host dialogue in the two voices,
+  // written from the transcript by the banter writer and checked by the same guard. Jeff, Dec 19 2026:
+  // the hosts must comment on who called and what they talked about. So when the transcript is
+  // missing it is transcribed again from the recording, and when the writer, the voices or the clock
+  // fail, a written-in-code two-host reaction that names the caller and quotes what they said is
+  // used. Null only when even that cannot be voiced; the plain thank-you airs then, as a last resort.
+  async callinReaction(
+    input: { transcript?: string; name: string; id?: string },
+    options: { at?: number; commit?: boolean } = {},
+  ) {
     const config = loadConfig();
+    const synthOpts = options.commit === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
+    const voice = async (turns: Turn[]) => {
+      const audio = await synthesizeDialogue(turns.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
+      if (!audio) return null;
+      this.duoCount += 1;
+      this.lastEngine = audio.engine;
+      return {
+        script: banterScript(turns, config.hostName, config.cohostName),
+        turns,
+        audioUrl: audio.url as string | null,
+        durationMs: audio.durationMs,
+      };
+    };
+    const coded = async (transcript: string, why: string) => {
+      console.log(`[radio] call-in reaction using written-in-code two-host reaction (${why})`);
+      const turns = fallbackCallinReaction({ transcript, callerName: input.name, opener: "cohost", seed: input.id });
+      return voice(this.leadDuo(turns)).catch((error: unknown) => {
+        console.error("[radio] call-in fallback reaction failed", error);
+        return null;
+      });
+    };
+    let timedOut = false;
+    let known = input.transcript?.trim() ?? "";
     const work = (async () => {
+      let transcript = input.transcript?.trim() ?? "";
+      if (!transcript && input.id) {
+        // Transcription failed or timed out when the call came in: try once more before it airs.
+        const file = callinFile(input.id);
+        if (file && existsSync(file)) {
+          transcript = (await analyzeCallin(file).catch(() => ({ transcript: "" }))).transcript.trim();
+          known = transcript;
+          console.log(`[radio] call-in ${input.id} re-transcribed: ${transcript ? "got transcript" : "still empty"}`);
+        }
+      }
+      if (!transcript) return coded("", "no transcript");
       const written = await writeCallinReaction({
         transcript,
         callerName: input.name,
         clock: spokenClock(new Date(), config.timezone),
         opener: "cohost",
       });
-      if (!written.ok) {
-        console.log(`[radio] call-in reaction fell back to thanks (${written.reason})`);
-        return null;
-      }
+      if (!written.ok) return coded(transcript, written.reason);
+      if (timedOut) return null;
       // Jamie's tagline only when it is due (at most about once an hour); otherwise no opener.
       const at = options.at ?? Date.now();
       const tagline = taglineDue(this.taglineLastSaid, at, loadConfig().timezone);
       const turns = withCohostOpener(written.turns, tagline);
       const led = this.leadDuo(turns);
-      const synthOpts = options.commit === false ? { allowGenerate: true } : { activeListeners: this.audienceCount() };
-      const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), synthOpts);
-      if (!audio) return null;
+      const made = await voice(led);
+      if (!made) return coded(transcript, "voice failed");
       if (tagline && led === turns && options.commit !== false) this.recordTagline(at);
-      this.duoCount += 1;
-      this.lastEngine = audio.engine;
-      return {
-        script: banterScript(led, config.hostName, config.cohostName),
-        turns: led,
-        audioUrl: audio.url as string | null,
-        durationMs: audio.durationMs,
-      };
+      return made;
     })().catch((error: unknown) => {
       console.error("[radio] call-in reaction failed", error);
-      return null;
+      return coded(input.transcript?.trim() ?? "", "error");
     });
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), CALLIN_REACTION_BUDGET_MS));
-    return Promise.race([work, timeout]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), CALLIN_REACTION_BUDGET_MS);
+    });
+    const first = await Promise.race([work, timeout]);
+    clearTimeout(timer);
+    if (first !== "timeout") return first;
+    timedOut = true;
+    return coded(known, "timed out");
   }
 
   // Host intro, the caller's message, the hosts' reaction (or a plain thank-you): ordinary segments

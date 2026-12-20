@@ -51,7 +51,7 @@ const input: CallinReactionInput = {
 describe("host reaction guard", () => {
   it("accepts a reaction that answers what the caller said", () => {
     const turns = parseBanter(
-      "LUKE: Glass-flat lake on the bridge, Sarah. That's the best way to start a morning.\nKATE: Beats a traffic jam, Luke. Thanks for the call.",
+      "LUKE: Glass-flat lake on the bridge, Sarah. That's the best way to start a morning.\nKATE: Beats a traffic jam, Luke. Thanks for the call.\nLUKE: Sure does. Back to the music.",
     )!;
     assert.deepEqual(callinReactionProblems(turns, input), []);
   });
@@ -87,7 +87,7 @@ describe("reaction writer", () => {
       const text =
         calls === 1
           ? "LUKE: Thanks so much for calling in.\nKATE: We love hearing from you."
-          : "LUKE: Lake like glass from the bridge, Sarah. Lovely way to start the day.\nKATE: Sure beats the morning rush, Luke.";
+          : "LUKE: Lake like glass from the bridge, Sarah. Lovely way to start the day.\nKATE: Sure beats the morning rush, Luke.\nLUKE: Thanks for calling, Sarah. Back to the music.";
       return new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 });
     }) as unknown as typeof fetch;
     const result = await writeCallinReaction(input, fake);

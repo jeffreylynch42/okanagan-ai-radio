@@ -24,7 +24,7 @@ import {
   synthesize,
   synthesizeDialogue,
 } from "./tts";
-import { CALLIN_REACTION_MAX_TURNS, CALLIN_REACTION_MAX_WORDS_SHORT, callinReactionProblems, callinReactionSystemPrompt } from "./banter";
+import { CALLIN_REACTION_MIN_TURNS, CALLIN_REACTION_MAX_TURNS, CALLIN_REACTION_MAX_WORDS_SHORT, callinReactionProblems, callinReactionSystemPrompt } from "./banter";
 
 const exec = promisify(execFile);
 const ENV_KEYS = ["AUDIO_DIR", "ELEVENLABS_API_KEY", "ELEVENLABS_MODEL", "TTS_API_KEY", "TTS_DISABLE", "MUSIC_BED_DISABLE"] as const;
@@ -142,17 +142,19 @@ describe("morning-show rebuild: less talk and minimal banter", () => {
     assert.equal(DUO_ON_ORDINARY_BREAKS, false);
   });
 
-  it("limits call-in reactions to 2 short lines", () => {
-    assert.equal(CALLIN_REACTION_MAX_TURNS, 2);
-    assert.ok(CALLIN_REACTION_MAX_WORDS_SHORT <= 30);
-    assert.match(callinReactionSystemPrompt("Whiskey Neeks", "J Rock"), /exactly 2 lines/);
+  it("gives call-in reactions 3 or 4 lines of two-host dialogue (Jeff, Dec 19)", () => {
+    assert.equal(CALLIN_REACTION_MIN_TURNS, 3);
+    assert.equal(CALLIN_REACTION_MAX_TURNS, 4);
+    assert.ok(CALLIN_REACTION_MAX_WORDS_SHORT >= 70);
+    assert.match(callinReactionSystemPrompt("Whiskey Neeks", "J Rock"), /3 or 4 lines/);
     const input = { transcript: "Loving the country music from Kelowna tonight", callerName: "Dana", clock: "It's 8 PM", opener: "host" as const };
-    const three = [
-      { speaker: "host" as const, text: "Thanks Dana, glad you like the country music." },
-      { speaker: "cohost" as const, text: "Kelowna knows good music." },
-      { speaker: "host" as const, text: "Back to the songs." },
+    const two = [
+      { speaker: "host" as const, text: "Thanks Dana, glad you like the country music from Kelowna." },
+      { speaker: "cohost" as const, text: "Kelowna knows good country music." },
     ];
-    assert.ok(callinReactionProblems(three, input).includes("too many turns"));
+    assert.ok(callinReactionProblems(two, input).includes("too few turns"));
+    const five = [...two, ...two, two[0]!];
+    assert.ok(callinReactionProblems(five, input).includes("too many turns"));
   });
 
   it("keeps dialogue turn gaps tight", () => {
