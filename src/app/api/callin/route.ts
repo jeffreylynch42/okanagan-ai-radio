@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { VISITOR_COOKIE, clientIp, cookieOptions } from "@/lib/auth";
 import { submitCallin } from "@/lib/callin";
+import { getStation } from "@/lib/station";
 import { MAX_CALLIN_BYTES } from "@/lib/callin-model";
 
 // Listener-only (src/proxy.ts checks the station cookie before this runs).
@@ -35,5 +36,6 @@ export async function POST(request: NextRequest) {
       result.retryAfterSec ? { "Retry-After": String(result.retryAfterSec) } : undefined,
     );
   }
+  if (result.entry.status === "approved") getStation().notifySubmission();
   return reply({ ok: true, id: result.entry.id, onAir: result.entry.status === "approved" }, 201);
 }

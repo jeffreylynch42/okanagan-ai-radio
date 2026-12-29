@@ -37,7 +37,7 @@ import { composeStoryText } from "@/lib/desk";
 import { storyDetailSentences } from "@/lib/news-detail";
 import { loadTaglineLastSaid, saveTaglineLastSaid, taglineDue } from "@/lib/tagline";
 import { newsBreakParts, newsStructureProblems, writeNewsReactions, type NewsBreakParts } from "@/lib/news-break";
-import { banterMentionsHost, cohostOpener, banterScript, fallbackCallinReaction, withCohostOpener, withCohostOpenerText, writeCallinReaction, type Speaker, type Turn } from "@/lib/banter";
+import { banterMentionsHost, cohostOpener, banterScript, fallbackCallinReaction, fallbackRequestReaction, withCohostOpener, withCohostOpenerText, writeCallinReaction, writeRequestReaction, type Speaker, type Turn } from "@/lib/banter";
 import { spokenClock } from "@/lib/time";
 import {
   loadVoteReminderState,
@@ -148,6 +148,76 @@ type ListenerRequest = {
 // Longest the hosts get to write and record a call-in reaction before the written-in-code
 // two-host reaction (which names the caller and what they said) airs instead.
 const CALLIN_REACTION_BUDGET_MS = 24_000;
+const REQUEST_REACTION_BUDGET_MS = 20_000;
+// broadcast.ts reads up to MAX_AHEAD_MS (19 s) ahead of the wall clock. Only splice a new
+// listener submission ahead of a future segment that is still comfortably past that read head.
+export const SPLICE_GUARD_MS = 24_000;
+
+export type PendingSubmission =
+  | { kind: "request"; request: ListenerRequest }
+  | { kind: "callin"; callin: CallinEntry };
+
+/** Choose the earliest waiting listener submission (FIFO across typed requests and voice call-ins). */
+export function pickNextSubmission(
+  request: ListenerRequest | null | undefined,
+  callin: CallinEntry | null | undefined,
+): PendingSubmission | null {
+  if (request && callin) {
+    const callinAt = callin.approvedAt ?? callin.createdAt;
+    return request.createdAt <= callinAt ? { kind: "request", request } : { kind: "callin", callin };
+  }
+  if (request) return { kind: "request", request };
+  if (callin) return { kind: "callin", callin };
+  return null;
+}
+
+function isSubmissionSegment(segment: { topic: string }) {
+  return segment.topic === "request" || segment.topic === "callin";
+}
+
+/** First future non-submission segment still safely ahead of the broadcast encoder's read cursor. */
+export function findSpliceIndex<T extends { startTime: number; topic: string }>(
+  segments: readonly T[],
+  now: number,
+  guardMs = SPLICE_GUARD_MS,
+): number {
+  return segments.findIndex((seg) => seg.startTime > now + guardMs && !isSubmissionSegment(seg));
+}
+
+/**
+ * Insert listener submission segment(s) ahead of the earliest safe future non-submission segment,
+ * shifting subsequent segments forward so the timeline stays continuous with zero dead air or
+ * overlap. If no future segment is safely past guardMs, appends cleanly at the end of the timeline.
+ */
+export function spliceSubmissions<T extends { startTime: number; durationMs: number; topic: string }>(
+  segments: readonly T[],
+  inserted: readonly T[],
+  now: number,
+  guardMs = SPLICE_GUARD_MS,
+): { segments: T[]; spliced: boolean } {
+  if (!inserted.length) return { segments: [...segments], spliced: false };
+  const index = findSpliceIndex(segments, now, guardMs);
+  const retime = (items: readonly T[], startAt: number): T[] => {
+    let cursor = startAt;
+    return items.map((item) => {
+      const next = { ...item, startTime: cursor };
+      cursor += item.durationMs;
+      return next;
+    });
+  };
+  if (index >= 0) {
+    const insertAt = segments[index]!.startTime;
+    const timed = retime(inserted, insertAt);
+    const totalMs = timed.reduce((sum, item) => sum + item.durationMs, 0);
+    const before = segments.slice(0, index);
+    const after = segments.slice(index).map((item) => ({ ...item, startTime: item.startTime + totalMs }));
+    return { segments: [...before, ...timed, ...after], spliced: true };
+  }
+  const last = segments.at(-1);
+  const endAt = last ? last.startTime + last.durationMs : now;
+  const timed = retime(inserted, Math.max(endAt, now));
+  return { segments: [...segments, ...timed], spliced: false };
+}
 
 class Station {
   private segments: Segment[] = [];
@@ -406,35 +476,48 @@ class Station {
     });
   }
 
+  private persistNow() {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    const body: Persisted = {
+      v: 1,
+      segments: this.segments,
+      rotationIndex: this.rotationIndex,
+      bag: this.bag,
+      recentSongFamilies: this.recentSongFamilies,
+      recentVarieties: this.recentVarieties,
+      lastBanterTheme: this.lastBanterTheme,
+      jingleIndex: this.jingleIndex,
+      fallbackIndex: this.fallbackIndex,
+      lastSongTitle: this.aired.lastSongTitle,
+    };
+    const file = statePath();
+    const text = JSON.stringify(body);
+    this.persistChain = this.persistChain.then(async () => {
+      try {
+        mkdirSync(path.dirname(file), { recursive: true });
+        await writeFile(`${file}.tmp`, text);
+        await rename(`${file}.tmp`, file);
+        await saveAired(this.aired);
+      } catch (error) {
+        console.error("[radio] could not save schedule", error);
+      }
+    });
+  }
+
   private schedulePersist() {
     if (this.persistTimer) return;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
-      const body: Persisted = {
-        v: 1,
-        segments: this.segments,
-        rotationIndex: this.rotationIndex,
-        bag: this.bag,
-        recentSongFamilies: this.recentSongFamilies,
-        recentVarieties: this.recentVarieties,
-        lastBanterTheme: this.lastBanterTheme,
-        jingleIndex: this.jingleIndex,
-        fallbackIndex: this.fallbackIndex,
-        lastSongTitle: this.aired.lastSongTitle,
-      };
-      const file = statePath();
-      const text = JSON.stringify(body);
-      this.persistChain = this.persistChain.then(async () => {
-        try {
-          mkdirSync(path.dirname(file), { recursive: true });
-          await writeFile(`${file}.tmp`, text);
-          await rename(`${file}.tmp`, file);
-          await saveAired(this.aired);
-        } catch (error) {
-          console.error("[radio] could not save schedule", error);
-        }
-      });
+      this.persistNow();
     }, 400);
+  }
+
+  /** Wake the scheduler right away when a new typed request or voice call-in arrives. */
+  notifySubmission() {
+    void this.enqueue(() => this.fill());
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -506,6 +589,7 @@ class Station {
       this.requests.push(item);
       this.saveRequests();
       this.hits.set(key, [...times, item.createdAt].slice(-20));
+      queueMicrotask(() => this.notifySubmission());
       return {
         status: 201,
         body: { request: { id: item.id, name: item.name, text: item.text, status: item.status } },
@@ -527,6 +611,56 @@ class Station {
     // which aired as dead air and dropped the following song intro.
     for (let step = 0; step < 4 && this.scheduledUntil() - Date.now() < BOOK_AHEAD_MS; step += 1) {
       await this.appendNext(Date.now());
+    }
+    await this.expeditePendingSubmissions();
+  }
+
+  private async nextPendingSubmission(catching: boolean): Promise<PendingSubmission | null> {
+    if (catching) return null;
+    if (!(await this.callinWanted())) return null;
+    const req = this.requests.find((item) => item.status === "queued") ?? null;
+    const callin = await nextApprovedCallin();
+    return pickNextSubmission(req, callin);
+  }
+
+  /**
+   * When a submission arrives during the last ~50 s of a song, the next song is already booked
+   * onto this.segments. Build the submission while the timeline stays intact (no dead air), then
+   * splice it in right before that future song if it is still safely past the broadcast read head.
+   */
+  private async expeditePendingSubmissions() {
+    for (let step = 0; step < 4; step += 1) {
+      const now = Date.now();
+      if (findSpliceIndex(this.segments, now, SPLICE_GUARD_MS) < 0) return;
+      const pending = await this.nextPendingSubmission(false);
+      if (!pending) return;
+      const targetIdx = findSpliceIndex(this.segments, now, SPLICE_GUARD_MS);
+      if (targetIdx < 0) return;
+      const targetStart = this.segments[targetIdx]!.startTime;
+      if (pending.kind === "callin") {
+        const built = await this.buildCallinSegments(pending.callin, targetStart);
+        if (!built) return;
+        const placed = spliceSubmissions(this.segments, built.segments, Date.now(), SPLICE_GUARD_MS);
+        this.segments = placed.segments;
+        await markCallinAired(pending.callin.id, built.reactionScript);
+        this.persistNow();
+        console.log(
+          `[radio] call-in ${pending.callin.id} (${Math.round(pending.callin.durationMs / 1000)}s, ${built.reactionScript ? "reaction" : "thanks"}, ${placed.spliced ? "spliced next" : "queued after current book-ahead"})`,
+        );
+      } else {
+        try {
+          const talk = await this.talkSegment("request", targetStart);
+          const placed = spliceSubmissions(this.segments, [talk], Date.now(), SPLICE_GUARD_MS);
+          this.segments = placed.segments;
+          this.persistNow();
+          console.log(
+            `[radio] request ${Math.round(talk.durationMs / 1000)}s (${placed.spliced ? "spliced next" : "queued after current book-ahead"})`,
+          );
+        } catch (error) {
+          console.error("[radio] expedited request failed", error);
+          return;
+        }
+      }
     }
   }
 
@@ -570,13 +704,33 @@ class Station {
 
   private async appendNextInner(now: number) {
     const base = this.scheduledUntil() || now;
-    if (!this.hasAudience() && !this.requests.some((item) => item.status === "queued")) {
+    const behind = now - base;
+    const catching = behind > 60_000;
+    const pending = await this.nextPendingSubmission(catching);
+    if (!this.hasAudience() && !pending) {
       await this.appendIdle(base);
       return;
     }
-    const behind = now - base;
-    const catching = behind > 60_000;
     const underrun = this.segments.length > 0 && base <= now + 800 && behind < 5_000;
+    // Air listener requests and call-ins at the earliest safe slot (right after the current song)
+    // in FIFO order, without waiting 3-4 songs for an update slot or disturbing regular rotation.
+    if (pending && !underrun && base + SKIPPED_TALK_MS > now) {
+      const start = Math.max(base, now);
+      if (pending.kind === "callin") {
+        await this.airCallin(pending.callin, start);
+        this.persistNow();
+        return;
+      }
+      try {
+        const talk = await this.talkSegment("request", start);
+        this.segments.push(talk);
+        this.persistNow();
+        console.log(`[radio] ${talk.topic} ${Math.round(talk.durationMs / 1000)}s`);
+        return;
+      } catch (error) {
+        console.error("[radio] request talk failed", error);
+      }
+    }
     const slot = await this.takeSlot(0, catching);
     if (slot.kind === "jingle") {
       const segment = this.songSegment(slot.choice, base);
@@ -727,9 +881,12 @@ class Station {
 
   // Host intro, the caller's message, the hosts' reaction (or a plain thank-you): ordinary segments
   // on the shared timeline, so every listener hears them together and each one starts on its own clip.
-  private async airCallin(callin: CallinEntry, start: number) {
+  private async buildCallinSegments(
+    callin: CallinEntry,
+    start: number,
+  ): Promise<{ segments: Segment[]; reactionScript?: string } | null> {
     const file = callinFile(callin.id);
-    if (!file || !existsSync(file)) return;
+    if (!file || !existsSync(file)) return null;
     const hostName = loadConfig().hostName;
     const label = callin.name ? `Caller: ${callin.name}` : "Caller on the line";
     // One host handles a call: the intro and the thank-you are read by the same voice, alternating per call.
@@ -793,13 +950,22 @@ class Station {
             request: null,
           }
         : await talk(callinThanks(callin.name, callin.id, hostName), afterAt);
-      this.segments.push(intro, message, after);
-      await markCallinAired(callin.id, reaction?.script);
-      console.log(`[radio] call-in ${callin.id} (${Math.round(callin.durationMs / 1000)}s, ${reaction ? "reaction" : "thanks"})`);
+      return { segments: [intro, message, after], reactionScript: reaction?.script };
     } catch (error) {
       console.error("[radio] call-in failed", error);
-      this.segments.push(this.rememberSong(this.fallbackChoice(), start));
+      return null;
     }
+  }
+
+  private async airCallin(callin: CallinEntry, start: number) {
+    const built = await this.buildCallinSegments(callin, start);
+    if (!built) {
+      this.segments.push(this.rememberSong(this.fallbackChoice(), start));
+      return;
+    }
+    this.segments.push(...built.segments);
+    await markCallinAired(callin.id, built.reactionScript);
+    console.log(`[radio] call-in ${callin.id} (${Math.round(callin.durationMs / 1000)}s, ${built.reactionScript ? "reaction" : "thanks"})`);
   }
 
   // A sponsor ad read: solo by either host, or a quick two-host exchange. Null if no voice came
@@ -1138,7 +1304,7 @@ class Station {
     let duo: { script: string; audioUrl: string | null; durationMs: number } | null = null;
     // A listener sent a request or message: the two hosts react together, briefly (at most 2 lines).
     if (active === "request" && request && config.banterEnabled) {
-      const made = await this.requestDuo(request, draft).catch((error: unknown) => {
+      const made = await this.requestDuo(request, draft, !readout).catch((error: unknown) => {
         console.error("[radio] request duo failed", error);
         return null;
       });
@@ -1313,30 +1479,72 @@ class Station {
 
   // A listener request or message, answered by both hosts in at most two short lines: one host
   // reads the message (or the short answer), the other adds one quick, friendly reaction.
-  private async requestDuo(request: NonNullable<Segment["request"]>, draft: string) {
+  private async requestDuo(request: NonNullable<Segment["request"]>, draft: string, hasFact = false) {
     const config = loadConfig();
-    const who = request.name && request.name !== "A listener" ? request.name : "";
     if (!request.text.trim()) return null;
-    const lead = duoLeadForTurn(this.duoLeadTurn);
+    const lead = duoLeadForTurn(this.duoLeadTurn++);
     const other: VoiceRole = lead === "host" ? "cohost" : "host";
-    const first = draft.replace(/\s+/g, " ").trim();
-    const reactions = [
-      who ? `Love that, ${who}! Thanks for sending it in.` : "Love that! Thanks for sending it in.",
-      who ? `Ha, good one, ${who}. Thanks for thinking of us!` : "Ha, good one. Thanks for thinking of us!",
-      who ? `Appreciate you, ${who}! Keep 'em coming.` : "Appreciate you! Keep 'em coming.",
-    ];
-    const turns: Turn[] = [
-      { speaker: lead, text: first },
-      { speaker: other, text: reactions[this.duoCount % reactions.length]! },
-    ];
-    const led = this.leadDuo(turns);
-    const audio = await synthesizeDialogue(led.map((t: Turn) => ({ role: t.speaker, text: t.text })), { activeListeners: this.audienceCount() });
+    // Keep the spoken host credit in Turn 1 aligned with whichever co-host reads it.
+    let first = draft.replace(/\s+/g, " ").trim();
+    if (lead === "cohost") {
+      first = creditSoloScript(first, "cohost", config.hostName, config.cohostName);
+    } else if (config.cohostName.trim() && config.hostName.trim()) {
+      const escaped = config.cohostName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      first = first.replace(new RegExp(escaped, "gi"), config.hostName.trim());
+    }
+    const coded = (why: string) => {
+      console.log(`[radio] request reaction using written-in-code fallback (${why})`);
+      return fallbackRequestReaction({
+        requestText: request.text,
+        listenerName: request.name,
+        hasFact,
+        opener: other,
+        seed: request.id,
+      });
+    };
+    let timedOut = false;
+    const work = (async (): Promise<Turn[]> => {
+      const written = await writeRequestReaction({
+        requestText: request.text,
+        listenerName: request.name,
+        draft: first,
+        hasFact,
+        clock: spokenClock(new Date(), config.timezone),
+        opener: other,
+        hostName: config.hostName,
+        cohostName: config.cohostName,
+      });
+      if (timedOut) return [];
+      if (!written.ok) return coded(written.reason);
+      return written.turns;
+    })().catch((error: unknown) => {
+      console.error("[radio] request reaction writer failed", error);
+      return coded("error");
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), REQUEST_REACTION_BUDGET_MS);
+    });
+    const firstDone = await Promise.race([work, timeout]);
+    clearTimeout(timer);
+    let reactionTurns: Turn[];
+    if (firstDone === "timeout") {
+      timedOut = true;
+      reactionTurns = coded("timed out");
+    } else {
+      reactionTurns = firstDone;
+    }
+    const turns: Turn[] = [{ speaker: lead, text: first }, ...reactionTurns];
+    const audio = await synthesizeDialogue(
+      turns.map((t: Turn) => ({ role: t.speaker, text: t.text })),
+      { activeListeners: this.audienceCount() },
+    );
     if (!audio) return null;
     this.duoCount += 1;
     this.lastEngine = audio.engine;
-    console.log("[radio] listener request answered by both hosts");
+    console.log(`[radio] listener request answered by both hosts (${lead} led, ${turns.length} turns)`);
     return {
-      script: banterScript(led, config.hostName, config.cohostName),
+      script: banterScript(turns, config.hostName, config.cohostName),
       audioUrl: audio.url as string | null,
       durationMs: audio.durationMs,
     };
